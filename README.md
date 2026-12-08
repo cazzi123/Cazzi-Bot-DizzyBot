@@ -132,8 +132,9 @@ Developer Portal, turn on `ENABLE_TEXT_COMMANDS` (Compose) or
 
 | Message | Action |
 | --- | --- |
-| `شغل <اسم أو رابط>` | Search the configured default source (SoundCloud by default) or play a supported URL. YouTube URLs are detected automatically. |
+| `شغل <اسم أو رابط>` | Search YouTube by name, or play a supported URL using its detected source. |
 | `شغل يوتيوب <اسم>` | Search YouTube explicitly. |
+| `شغل ساوندكلاود <اسم>` | Search SoundCloud explicitly. |
 | `تخطي` | Skip the current track. |
 | `قائمة` | Show the current track and the next tracks. |
 | `اوكف` / `كمل` | Pause / resume playback. |

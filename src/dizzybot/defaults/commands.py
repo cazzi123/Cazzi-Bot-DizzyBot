@@ -276,7 +276,8 @@ class DefaultMusicCommands(ErrorHandlingCog, commands.Cog, BaseMusicCommands):
             interaction,
             "مساعدة Cazzi BOT",
             "**الاختصارات النصية**\n"
-            "`شغل <اسم أو رابط>` — تشغيل تلقائي · `شغل يوتيوب <اسم>` — بحث يوتيوب\n"
+            "`شغل <اسم أو رابط>` — بحث يوتيوب أو تشغيل الرابط · "
+            "`شغل ساوندكلاود <اسم>` — بحث ساوندكلاود\n"
             "`تخطي` — التالي · `قائمة` — عرض القائمة · `اوكف` — إيقاف مؤقت · `كمل` — استئناف\n"
             "`توقف` أو `مسح` — إيقاف ومسح القائمة · `اطلع` — مغادرة الروم\n"
             "`صوت <0-100>` — ضبط الصوت، مثل `صوت 80` · `اوامر` — هذه التعليمات\n\n"
@@ -407,8 +408,9 @@ class DefaultMusicCommands(ErrorHandlingCog, commands.Cog, BaseMusicCommands):
             elif command == "اوامر":
                 await channel.send(
                     "🎵 **أوامر Cazzi BOT**\n"
-                    "`شغل <اسم الأغنية أو الرابط>` — بحث وتشغيل تلقائي\n"
+                    "`شغل <اسم الأغنية أو الرابط>` — بحث يوتيوب أو تشغيل الرابط تلقائياً\n"
                     "`شغل يوتيوب <اسم الأغنية>` — بحث يوتيوب\n"
+                    "`شغل ساوندكلاود <اسم الأغنية>` — بحث ساوندكلاود\n"
                     "`تخطي` — الأغنية التالية · `قائمة` — الحالية والقادمات\n"
                     "`اوكف` — إيقاف مؤقت · `كمل` — استئناف\n"
                     "`توقف` أو `مسح` — إيقاف ومسح القائمة · `اطلع` — مغادرة الروم\n"
@@ -465,7 +467,7 @@ class DefaultMusicCommands(ErrorHandlingCog, commands.Cog, BaseMusicCommands):
                 source=requested_source,
                 requester_id=message.author.id,
                 max_items=self._config.playlist_track_limit,
-                default_source=settings.default_search_source,
+                default_source=Source.YOUTUBE,
             )
         )
         added = await player.enqueue(result, message.channel.id)

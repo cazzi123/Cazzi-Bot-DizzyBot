@@ -321,7 +321,7 @@ async def test_command_error_handler_presents_expected_and_unexpected_errors() -
     assert presenter.responses[-1][0] == "Unexpected error"
 
 
-async def test_arabic_text_play_supports_youtube_and_numeric_volume() -> None:
+async def test_arabic_text_play_defaults_to_youtube_and_supports_numeric_volume() -> None:
     cog, audio, manager, _presenter = make_music_cog()
     status = SimpleNamespace(edit=AsyncMock())
     channel = SimpleNamespace(id=33, send=AsyncMock(return_value=status))
@@ -336,7 +336,7 @@ async def test_arabic_text_play_supports_youtube_and_numeric_volume() -> None:
         guild=SimpleNamespace(id=1),
         author=member,
         channel=channel,
-        content="شغل يوتيوب أغنية للتجربة",
+        content="شغل أغنية للتجربة",
     )
     loaded_queries: list[str] = []
     original_load = audio.load_tracks
@@ -351,6 +351,10 @@ async def test_arabic_text_play_supports_youtube_and_numeric_volume() -> None:
         assert loaded_queries == ["ytsearch:أغنية للتجربة"]
         assert audio.connected == {1: 22}
         assert "أضيفت" in status.edit.await_args.kwargs["content"]
+
+        message.content = "شغل ساوندكلاود أغنية ثانية"
+        await cog.on_message(message)
+        assert loaded_queries[-1] == "scsearch:أغنية ثانية"
 
         message.content = "صوت 80"
         await cog.on_message(message)
