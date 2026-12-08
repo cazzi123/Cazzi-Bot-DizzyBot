@@ -112,16 +112,23 @@ For released images, set `DIZZYBOT_VERSION` in `.env`, then run `docker compose 
 
 ## YouTube setup
 
-YouTube playback uses the official `youtube-source` Lavalink plugin (version `1.18.2`) instead of
-yt-dlp. It tries the configured Web, mobile Web, and embedded Web clients for search and playback;
-Lavalink relays the audio directly to Discord, and DizzyBot does not save or cache media files. No
-Google account, browser cookies, or additional container is required.
+YouTube playback uses the official `youtube-source` Lavalink plugin, pinned to upstream snapshot
+`7e11ffa8e378047f92cf6f61306be769d3bddb80` for its current client fixes. Search is handled by Web
+clients; playback can fall back to the OAuth-capable TV client. This is needed on hosts where
+YouTube requires sign-in before it will return an audio stream. Lavalink relays audio directly to
+Discord; DizzyBot does not save or cache media files.
 
-YouTube can still challenge or block requests from cloud-hosting IP addresses, including Vercel.
-Changing the extractor avoids the current yt-dlp-specific failure path, but cannot guarantee playback
-when YouTube blocks the server's network address or a particular video. If the new source also gets a
-bot-check response, the reliable next step is to host Lavalink on a network YouTube permits or use a
-different provider for that track.
+When the refresh token is not configured, the plugin prints a Google device sign-in URL and code in
+the Lavalink startup logs. Complete the device sign-in with a separate Google account used only for
+the bot, then copy the resulting refresh token from the logs directly into the secret environment
+variable `YOUTUBE_TV_REFRESH_TOKEN` in Vercel or the equivalent host setting. Do not send this token
+in chat or commit it to Git. The plugin prints the refresh token in its startup logs, so anyone with
+access to the Vercel project logs may see it. The upstream project warns that OAuth may still be
+rate-limited and recommends a separate account because YouTube may restrict accounts used this way.
+
+YouTube may still block individual videos or cloud-hosting addresses. If a video fails while
+SoundCloud plays, read the Lavalink playback error and use the indicated source or a different
+provider for that track.
 
 ## Arabic commands and player controls
 

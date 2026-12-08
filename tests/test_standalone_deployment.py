@@ -32,6 +32,8 @@ def test_unraid_template_deploys_one_combined_container() -> None:
     assert configs["DISCORD_TOKEN"]["Mask"] == "true"
     assert configs["TIDAL_TOKEN"]["Required"] == "false"
     assert configs["TIDAL_TOKEN"]["Mask"] == "true"
+    assert configs["YOUTUBE_TV_REFRESH_TOKEN"]["Required"] == "false"
+    assert configs["YOUTUBE_TV_REFRESH_TOKEN"]["Mask"] == "true"
     expected_bot_settings = {
         "DIZZYBOT__BOT__DEFAULT_VOLUME": "100",
         "DIZZYBOT__BOT__IDLE_TIMEOUT_SECONDS": "300",
@@ -96,14 +98,33 @@ def test_lavalink_uses_youtube_source_plugin_without_ytdlp() -> None:
     assert config["lavalink"]["server"]["sources"]["youtube"] is False
     assert config["lavalink"]["server"]["sources"]["http"] is True
     plugins = config["lavalink"]["plugins"]
-    assert any(
-        plugin["dependency"] == "dev.lavalink.youtube:youtube-plugin:1.18.2"
-        for plugin in plugins
+    youtube_plugin = next(
+        plugin for plugin in plugins if ":youtube-plugin:" in plugin["dependency"]
     )
+    assert youtube_plugin["dependency"] == (
+        "dev.lavalink.youtube:youtube-plugin:7e11ffa8e378047f92cf6f61306be769d3bddb80"
+    )
+    assert youtube_plugin["snapshot"] is True
     assert config["plugins"]["youtube"]["enabled"] is True
     assert config["plugins"]["youtube"]["allowSearch"] is True
     assert config["plugins"]["youtube"]["allowDirectVideoIds"] is True
-    assert config["plugins"]["youtube"]["clients"] == ["WEB", "MWEB", "WEBEMBEDDED"]
+    assert config["plugins"]["youtube"]["clients"] == [
+        "WEB",
+        "MWEB",
+        "WEBEMBEDDED",
+        "TV",
+    ]
+    assert config["plugins"]["youtube"]["oauth"]["enabled"] is True
+    assert config["plugins"]["youtube"]["oauth"]["tv"]["refreshToken"] == (
+        "${YOUTUBE_TV_REFRESH_TOKEN:}"
+    )
+    assert "YOUTUBE_TV_REFRESH_TOKEN" in (ROOT / ".env.example").read_text(encoding="utf-8")
+    assert (
+        "YOUTUBE_TV_REFRESH_TOKEN"
+        in yaml.safe_load((ROOT / "compose.yaml").read_text(encoding="utf-8"))["services"][
+            "lavalink"
+        ]["environment"]
+    )
     assert config["plugins"]["lavasrc"]["sources"]["ytdlp"] is False
     assert config["lavalink"]["server"]["sources"]["bandcamp"] is True
     assert config["plugins"]["lavasrc"]["sources"]["applemusic"] is True
