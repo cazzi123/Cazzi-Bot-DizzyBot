@@ -2,10 +2,10 @@
 FROM --platform=$BUILDPLATFORM alpine:3.22 AS ytdlp
 
 ARG TARGETARCH
-ARG YT_DLP_VERSION=2026.08.19
+ARG YT_DLP_VERSION=2026.11.23
 RUN case "${TARGETARCH}" in \
-      amd64) yt_dlp_asset="yt-dlp_linux"; yt_dlp_sha="58162f9bfdc27458ea47bfcb311cf47028f17d8154a8bf7d689861d46399230a" ;; \
-      arm64) yt_dlp_asset="yt-dlp_linux_aarch64"; yt_dlp_sha="b16e4dab368a816cd05d477d698a605a6ae87ccee1c8ffd38fa21d7254141fcc" ;; \
+      amd64) yt_dlp_asset="yt-dlp_linux"; yt_dlp_sha="249ddb058234276bc449b9cd9492aad9f133bda5923c61a9e39983ae114ef17d" ;; \
+      arm64) yt_dlp_asset="yt-dlp_linux_aarch64"; yt_dlp_sha="fb847a2e4a9ddc8cf5fcfb4bb7f42ba8969ecf72068def0278074f9d300bd13c" ;; \
       *) echo "Unsupported architecture: ${TARGETARCH}" >&2; exit 1 ;; \
     esac \
     && wget --quiet \

@@ -1,8 +1,10 @@
 from __future__ import annotations
 
 import logging
+import math
 from collections.abc import Collection
 from dataclasses import replace
+from types import SimpleNamespace
 from typing import Any
 
 import discord
@@ -23,6 +25,20 @@ from dizzybot.domain import RepeatMode, ResolveRequest, Source
 from dizzybot.errors import DizzyBotError, InvalidRequestError, PlayerStateError
 
 LOGGER = logging.getLogger(__name__)
+TEXT_QUEUE_PAGE_SIZE = 10
+TEXT_COMMANDS = {
+    "شغل",
+    "تخطي",
+    "قائمة",
+    "اوكف",
+    "أوكف",
+    "كمل",
+    "مسح",
+    "توقف",
+    "اطلع",
+    "اوامر",
+    "صوت",
+}
 SEARCH_SOURCE_CHOICES = [
     app_commands.Choice(name="Automatic", value="auto"),
     app_commands.Choice(name="YouTube", value="youtube"),
@@ -254,6 +270,20 @@ class DefaultMusicCommands(ErrorHandlingCog, commands.Cog, BaseMusicCommands):
         title, description = self.presenter.queue_page(await player.snapshot(), page)
         await self.presenter.respond(interaction, title, description)
 
+    @app_commands.command(name="help", description="Show Cazzi BOT music commands")
+    async def help(self, interaction: discord.Interaction[Any]) -> None:
+        await self.presenter.respond(
+            interaction,
+            "مساعدة Cazzi BOT",
+            "**الاختصارات النصية**\n"
+            "`شغل <اسم أو رابط>` — تشغيل تلقائي · `شغل يوتيوب <اسم>` — بحث يوتيوب\n"
+            "`تخطي` — التالي · `قائمة` — عرض القائمة · `اوكف` — إيقاف مؤقت · `كمل` — استئناف\n"
+            "`توقف` أو `مسح` — إيقاف ومسح القائمة · `اطلع` — مغادرة الروم\n"
+            "`صوت <0-100>` — ضبط الصوت، مثل `صوت 80` · `اوامر` — هذه التعليمات\n\n"
+            "وتقدر تستخدم أوامر Slash مثل `/play` و`/queue` و`/volume` أيضاً.",
+            ephemeral=True,
+        )
+
     @app_commands.command(name="nowplaying", description="Show the current track")
     async def nowplaying(self, interaction: discord.Interaction[Any]) -> None:
         guild_id = self._guild_id(interaction)
@@ -334,6 +364,157 @@ class DefaultMusicCommands(ErrorHandlingCog, commands.Cog, BaseMusicCommands):
         await self.presenter.respond(
             interaction, "Seeked", f"Moved to **{milliseconds // 1000} seconds**."
         )
+
+    @commands.Cog.listener()
+    async def on_message(self, message: discord.Message) -> None:
+        """Handle the explicitly supported Arabic text aliases."""
+        if message.guild is None or message.author.bot:
+            return
+        content = message.content.strip()
+        if not content:
+            return
+        parts = content.split(maxsplit=1)
+        command = parts[0].casefold()
+        if command not in TEXT_COMMANDS:
+            return
+        argument = parts[1].strip() if len(parts) == 2 else ""
+        channel = message.channel
+        try:
+            if command == "شغل":
+                await self._text_play(message, argument)
+            elif command in {"تخطي"}:
+                player = await self._text_control_player(message)
+                track = await player.skip()
+                await channel.send(f"⏭️ تم التخطي: {self.presenter.track_description(track)}")
+            elif command == "قائمة":
+                await self._text_queue(message)
+            elif command in {"اوكف", "أوكف"}:
+                player = await self._text_control_player(message)
+                await player.pause()
+                await channel.send("⏸️ تم إيقاف الأغنية مؤقتاً.")
+            elif command == "كمل":
+                player = await self._text_control_player(message)
+                await player.resume()
+                await channel.send("▶️ استؤنف التشغيل.")
+            elif command in {"مسح", "توقف"}:
+                player = await self._text_control_player(message)
+                await player.stop()
+                await channel.send("⏹️ توقف التشغيل وتم مسح القائمة.")
+            elif command == "اطلع":
+                player = await self._text_control_player(message)
+                await player.leave()
+                await channel.send("👋 غادرت الروم الصوتي.")
+            elif command == "اوامر":
+                await channel.send(
+                    "🎵 **أوامر Cazzi BOT**\n"
+                    "`شغل <اسم الأغنية أو الرابط>` — بحث وتشغيل تلقائي\n"
+                    "`شغل يوتيوب <اسم الأغنية>` — بحث يوتيوب\n"
+                    "`تخطي` — الأغنية التالية · `قائمة` — الحالية والقادمات\n"
+                    "`اوكف` — إيقاف مؤقت · `كمل` — استئناف\n"
+                    "`توقف` أو `مسح` — إيقاف ومسح القائمة · `اطلع` — مغادرة الروم\n"
+                    "`صوت <0-100>` — ضبط الصوت، مثل `صوت 80`"
+                )
+            elif command == "صوت":
+                await self._text_volume(message, argument)
+        except DizzyBotError as error:
+            await channel.send(f"⚠️ {error}")
+        except discord.HTTPException:
+            LOGGER.warning("Could not send a text-command response in guild %s", message.guild.id)
+        except Exception:
+            LOGGER.exception("Arabic music command failed in guild %s", message.guild.id)
+            try:
+                await channel.send("⚠️ حدث خطأ أثناء تنفيذ الأمر. حاول مرة أخرى بعد قليل.")
+            except discord.HTTPException:
+                LOGGER.warning("Could not send the text-command error response")
+
+    async def _text_play(self, message: discord.Message, argument: str) -> None:
+        if message.guild is None:
+            raise InvalidRequestError("هذه الأوامر تعمل داخل السيرفر فقط.")
+        if not argument:
+            await message.channel.send("اكتب اسم الأغنية أو رابطها بعد الأمر `شغل`.")
+            return
+
+        requested_source = Source.AUTO
+        query = argument
+        lowered = argument.casefold()
+        if lowered.startswith("يوتيوب "):
+            requested_source = Source.YOUTUBE
+            query = argument[len("يوتيوب ") :].strip()
+        elif lowered.startswith("ساوندكلاود "):
+            requested_source = Source.SOUNDCLOUD
+            query = argument[len("ساوندكلاود ") :].strip()
+        if not query:
+            await message.channel.send("اكتب اسم الأغنية أو رابطها بعد تحديد المصدر.")
+            return
+
+        status = await message.channel.send("🔎 جاري البحث وتجهيز الصوت...")
+        guild_id = message.guild.id
+        settings = await self._settings.get(guild_id)
+        player = await self._players.get_or_create(guild_id)
+        actor = SimpleNamespace(guild=message.guild, user=message.author)
+        voice_channel = self._permissions.voice_channel_for(
+            actor,
+            bot_channel_id=player.channel_id(),
+            settings=settings,
+        )
+        if not player.is_connected():
+            await player.connect(voice_channel, message.channel.id)
+        result = await self._resolver.resolve(
+            ResolveRequest(
+                query=query,
+                source=requested_source,
+                requester_id=message.author.id,
+                max_items=self._config.playlist_track_limit,
+                default_source=settings.default_search_source,
+            )
+        )
+        added = await player.enqueue(result, message.channel.id)
+        if result.is_playlist:
+            playlist_name = result.playlist.name if result.playlist else "قائمة تشغيل"
+            response = f"✅ أضفت **{added}** مقطعاً من **{playlist_name}** إلى قائمة التشغيل."
+        else:
+            response = (
+                f"✅ أضيفت إلى قائمة التشغيل: {self.presenter.track_description(result.tracks[0])}"
+            )
+        if result.skipped_count:
+            response += f"\nتم تجاوز {result.skipped_count} مقاطع غير متاحة."
+        await status.edit(content=response)
+
+    async def _text_control_player(self, message: discord.Message) -> Any:
+        if message.guild is None:
+            raise InvalidRequestError("هذه الأوامر تعمل داخل السيرفر فقط.")
+        player = self._players.get(message.guild.id)
+        if player is None:
+            raise PlayerStateError("لا توجد أغنية قيد التشغيل حالياً.")
+        settings = await self._settings.get(message.guild.id)
+        self._permissions.voice_channel_for(
+            SimpleNamespace(guild=message.guild, user=message.author),
+            bot_channel_id=player.channel_id(),
+            settings=settings,
+        )
+        return player
+
+    async def _text_queue(self, message: discord.Message) -> None:
+        player = await self._text_control_player(message)
+        snapshot = await player.snapshot()
+        pages = max(1, math.ceil(len(snapshot.upcoming) / TEXT_QUEUE_PAGE_SIZE))
+        _title, description = self.presenter.queue_page(snapshot, 1)
+        embed = discord.Embed(title="🎶 قائمة التشغيل", description=description)
+        if pages > 1:
+            embed.set_footer(text=f"الصفحة 1 من {pages} — استخدم /queue للتنقل بين الصفحات")
+        await message.channel.send(embed=embed)
+
+    async def _text_volume(self, message: discord.Message, argument: str) -> None:
+        if not argument.isdecimal():
+            await message.channel.send("استخدم `صوت 80` مثلاً، والرقم يجب أن يكون بين 0 و100.")
+            return
+        volume = int(argument)
+        if not 0 <= volume <= 100:
+            await message.channel.send("مستوى الصوت يجب أن يكون بين 0 و100.")
+            return
+        player = await self._text_control_player(message)
+        await player.set_volume(volume)
+        await message.channel.send(f"🔊 تم ضبط الصوت على **{volume}%**.")
 
     @commands.Cog.listener()
     async def on_voice_state_update(

@@ -25,10 +25,12 @@ LOGGER = logging.getLogger(__name__)
 
 
 class DefaultDiscordBot(commands.Bot):
-    def __init__(self) -> None:
+    def __init__(self, *, message_content_enabled: bool = False) -> None:
         intents = discord.Intents.none()
         intents.guilds = True
         intents.voice_states = True
+        intents.guild_messages = message_content_enabled
+        intents.message_content = message_content_enabled
         super().__init__(
             command_prefix=commands.when_mentioned,
             intents=intents,

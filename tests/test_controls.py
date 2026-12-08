@@ -9,7 +9,7 @@ from dizzybot.defaults.controls import DefaultPlaybackControls, PlaybackControlV
 from dizzybot.defaults.permissions import DefaultPermissionPolicy
 from dizzybot.defaults.player import DefaultGuildPlayer, DefaultPlayerManager
 from dizzybot.defaults.queue import DefaultQueue
-from dizzybot.domain import ResolveResult
+from dizzybot.domain import GuildSettings, ResolveResult
 from tests.fakes import FakeAudioBackend, FakePresenter, FakeSettingsRepository, make_track
 
 
@@ -80,7 +80,7 @@ async def test_playback_panel_buttons_control_player_and_disable_on_stop() -> No
     client = SimpleNamespace(
         get_channel=lambda channel_id: text_channel if channel_id == 33 else None
     )
-    settings = FakeSettingsRepository()
+    settings = FakeSettingsRepository(GuildSettings(guild_id=0, default_volume=75))
     presenter = FakePresenter()
     controls = DefaultPlaybackControls(
         client,
@@ -107,29 +107,40 @@ async def test_playback_panel_buttons_control_player_and_disable_on_stop() -> No
     view = sent["view"]
     assert isinstance(view, PlaybackControlView)
     assert [item.label for item in view.children if isinstance(item, discord.ui.Button)] == [
-        "Previous",
-        "Pause",
-        "Skip",
-        "Stop",
-        "Shuffle",
+        "السابق",
+        "إيقاف مؤقت",
+        "تخطي",
+        "توقف",
+        "عشوائي",
+        "قائمة",
+        "اطلع",
+        "صوت +10%",
+        "صوت -10%",
     ]
     assert button(view, "dizzybot:previous").disabled is True
-    assert {item._rendered_row for item in view.children} == {0}
+    assert {item._rendered_row for item in view.children} == {0, 1}
 
     await button(view, "dizzybot:shuffle").callback(interaction())
     assert (await player.snapshot()).shuffle_enabled is True
-    assert button(view, "dizzybot:shuffle").label == "Shuffle on"
+    assert button(view, "dizzybot:shuffle").label == "عشوائي: يعمل"
     assert button(view, "dizzybot:shuffle").style is discord.ButtonStyle.success
     await button(view, "dizzybot:shuffle").callback(interaction())
     assert (await player.snapshot()).shuffle_enabled is False
-    assert button(view, "dizzybot:shuffle").label == "Shuffle"
+    assert button(view, "dizzybot:shuffle").label == "عشوائي"
     assert button(view, "dizzybot:shuffle").style is discord.ButtonStyle.secondary
 
     await button(view, "dizzybot:play-pause").callback(interaction())
     assert audio.paused[1] is True
-    assert button(view, "dizzybot:play-pause").label == "Play"
+    assert button(view, "dizzybot:play-pause").label == "استئناف"
     await button(view, "dizzybot:play-pause").callback(interaction())
     assert audio.paused[1] is False
+
+    await button(view, "dizzybot:volume-up").callback(interaction())
+    assert (await player.snapshot()).volume == 85
+    await button(view, "dizzybot:volume-down").callback(interaction())
+    assert (await player.snapshot()).volume == 75
+    await button(view, "dizzybot:queue").callback(interaction())
+    assert presenter.paginations
 
     await button(view, "dizzybot:skip").callback(interaction())
     assert (await player.snapshot()).current == make_track("second")

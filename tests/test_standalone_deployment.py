@@ -33,15 +33,16 @@ def test_unraid_template_deploys_one_combined_container() -> None:
     assert configs["TIDAL_TOKEN"]["Required"] == "false"
     assert configs["TIDAL_TOKEN"]["Mask"] == "true"
     expected_bot_settings = {
-        "DIZZYBOT__BOT__DEFAULT_VOLUME": "75",
+        "DIZZYBOT__BOT__DEFAULT_VOLUME": "100",
         "DIZZYBOT__BOT__IDLE_TIMEOUT_SECONDS": "300",
         "DIZZYBOT__BOT__STAY_CONNECTED": "false",
-        "DIZZYBOT__BOT__DEFAULT_SEARCH_SOURCE": "youtube",
+        "DIZZYBOT__BOT__DEFAULT_SEARCH_SOURCE": "soundcloud",
         "DIZZYBOT__BOT__PLAYLIST_TRACK_LIMIT": "500",
         "DIZZYBOT__BOT__QUEUE_TRACK_LIMIT": "500",
         "DIZZYBOT__BOT__RADIO_STATION_LIMIT": "50",
         "DIZZYBOT__BOT__ALLOW_PRIVATE_RADIO_STREAMS": "false",
-        "DIZZYBOT__BOT__REPOST_PLAYER_CONTROLS": "true",
+        "DIZZYBOT__BOT__ENABLE_TEXT_COMMANDS": "false",
+        "DIZZYBOT__BOT__REPOST_PLAYER_CONTROLS": "false",
         "DIZZYBOT__BOT__COMMAND_SYNC_GUILD_ID": "null",
     }
     for target, default in expected_bot_settings.items():

@@ -68,7 +68,7 @@ class ServiceContainer:
 
 
 def build_services(config: AppConfig) -> ServiceContainer:
-    bot = DefaultDiscordBot()
+    bot = DefaultDiscordBot(message_content_enabled=config.bot.enable_text_commands)
     audio = DefaultAudioBackend(config.lavalink)
     settings = DefaultSettingsRepository(
         config.database.url,

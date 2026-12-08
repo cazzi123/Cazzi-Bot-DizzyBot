@@ -96,7 +96,9 @@ async def test_timer_edits_existing_discord_panel_with_new_playback_time() -> No
         audio.positions[1] = 15_000
         await asyncio.wait_for(edited.wait(), timeout=1)
         channel.send.assert_awaited_once()
-        assert message.edit.call_args.kwargs["embed"].fields[0].value == "0:15 / 3:00"
+        assert (
+            message.edit.call_args.kwargs["embed"].fields[0].value.startswith("0:15 / 3:00 · 8%\n")
+        )
     finally:
         await player.leave()
 

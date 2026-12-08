@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import logging
+import math
 from dataclasses import dataclass
 from typing import Any, Literal
 
@@ -17,7 +18,17 @@ from dizzybot.domain import QueueSnapshot
 from dizzybot.errors import DizzyBotError
 
 LOGGER = logging.getLogger(__name__)
-ControlAction = Literal["previous", "play_pause", "skip", "stop", "shuffle"]
+ControlAction = Literal[
+    "previous",
+    "play_pause",
+    "skip",
+    "stop",
+    "shuffle",
+    "queue",
+    "leave",
+    "volume_up",
+    "volume_down",
+]
 
 
 class PlaybackControlView(discord.ui.View):
@@ -34,13 +45,13 @@ class PlaybackControlView(discord.ui.View):
             if item.custom_id == "dizzybot:previous":
                 item.disabled = not snapshot.can_go_previous
             elif item.custom_id == "dizzybot:play-pause":
-                item.label = "Play" if snapshot.paused else "Pause"
+                item.label = "استئناف" if snapshot.paused else "إيقاف مؤقت"
                 item.emoji = "▶️" if snapshot.paused else "⏸️"
                 item.style = (
                     discord.ButtonStyle.success if snapshot.paused else discord.ButtonStyle.primary
                 )
             elif item.custom_id == "dizzybot:shuffle":
-                item.label = "Shuffle on" if snapshot.shuffle_enabled else "Shuffle"
+                item.label = "عشوائي: يعمل" if snapshot.shuffle_enabled else "عشوائي"
                 item.style = (
                     discord.ButtonStyle.success
                     if snapshot.shuffle_enabled
@@ -53,7 +64,7 @@ class PlaybackControlView(discord.ui.View):
                 item.disabled = True
 
     @discord.ui.button(
-        label="Previous",
+        label="السابق",
         emoji="⏮️",
         style=discord.ButtonStyle.secondary,
         custom_id="dizzybot:previous",
@@ -64,7 +75,7 @@ class PlaybackControlView(discord.ui.View):
         await self._controller.handle(self._guild_id, interaction, "previous")
 
     @discord.ui.button(
-        label="Pause",
+        label="إيقاف مؤقت",
         emoji="⏸️",
         style=discord.ButtonStyle.primary,
         custom_id="dizzybot:play-pause",
@@ -75,7 +86,7 @@ class PlaybackControlView(discord.ui.View):
         await self._controller.handle(self._guild_id, interaction, "play_pause")
 
     @discord.ui.button(
-        label="Skip",
+        label="تخطي",
         emoji="⏭️",
         style=discord.ButtonStyle.secondary,
         custom_id="dizzybot:skip",
@@ -86,7 +97,7 @@ class PlaybackControlView(discord.ui.View):
         await self._controller.handle(self._guild_id, interaction, "skip")
 
     @discord.ui.button(
-        label="Stop",
+        label="توقف",
         emoji="⏹️",
         style=discord.ButtonStyle.danger,
         custom_id="dizzybot:stop",
@@ -97,7 +108,7 @@ class PlaybackControlView(discord.ui.View):
         await self._controller.handle(self._guild_id, interaction, "stop")
 
     @discord.ui.button(
-        label="Shuffle",
+        label="عشوائي",
         emoji="🔀",
         style=discord.ButtonStyle.secondary,
         custom_id="dizzybot:shuffle",
@@ -106,6 +117,54 @@ class PlaybackControlView(discord.ui.View):
         self, interaction: discord.Interaction[Any], _button: discord.ui.Button[Any]
     ) -> None:
         await self._controller.handle(self._guild_id, interaction, "shuffle")
+
+    @discord.ui.button(
+        label="قائمة",
+        emoji="📜",
+        style=discord.ButtonStyle.secondary,
+        custom_id="dizzybot:queue",
+        row=1,
+    )
+    async def queue(
+        self, interaction: discord.Interaction[Any], _button: discord.ui.Button[Any]
+    ) -> None:
+        await self._controller.handle(self._guild_id, interaction, "queue")
+
+    @discord.ui.button(
+        label="اطلع",
+        emoji="🚪",
+        style=discord.ButtonStyle.danger,
+        custom_id="dizzybot:leave",
+        row=1,
+    )
+    async def leave(
+        self, interaction: discord.Interaction[Any], _button: discord.ui.Button[Any]
+    ) -> None:
+        await self._controller.handle(self._guild_id, interaction, "leave")
+
+    @discord.ui.button(
+        label="صوت +10%",
+        emoji="🔊",
+        style=discord.ButtonStyle.success,
+        custom_id="dizzybot:volume-up",
+        row=1,
+    )
+    async def volume_up(
+        self, interaction: discord.Interaction[Any], _button: discord.ui.Button[Any]
+    ) -> None:
+        await self._controller.handle(self._guild_id, interaction, "volume_up")
+
+    @discord.ui.button(
+        label="صوت -10%",
+        emoji="🔉",
+        style=discord.ButtonStyle.secondary,
+        custom_id="dizzybot:volume-down",
+        row=1,
+    )
+    async def volume_down(
+        self, interaction: discord.Interaction[Any], _button: discord.ui.Button[Any]
+    ) -> None:
+        await self._controller.handle(self._guild_id, interaction, "volume_down")
 
     async def on_error(
         self,
@@ -256,6 +315,23 @@ class DefaultPlaybackControls(BasePlaybackControls):
                 await player.stop()
             elif action == "shuffle":
                 await player.shuffle()
+            elif action == "queue":
+                snapshot = await player.snapshot()
+                pages = max(1, math.ceil(len(snapshot.upcoming) / 10))
+                await self._presenter.respond_paginated(
+                    interaction,
+                    tuple(
+                        self._presenter.queue_page(snapshot, page) for page in range(1, pages + 1)
+                    ),
+                    ephemeral=True,
+                )
+                return
+            elif action == "leave":
+                await player.leave()
+            elif action in {"volume_up", "volume_down"}:
+                snapshot = await player.snapshot()
+                delta = 10 if action == "volume_up" else -10
+                await player.set_volume(max(0, min(100, snapshot.volume + delta)))
         except DizzyBotError as error:
             await self._presenter.respond(
                 interaction,

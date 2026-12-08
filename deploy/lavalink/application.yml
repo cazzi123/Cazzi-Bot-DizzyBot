@@ -31,7 +31,7 @@ lavalink:
     bufferDurationMs: 400
     frameBufferDurationMs: 5000
     opusEncodingQuality: 10
-    resamplingQuality: MEDIUM
+    resamplingQuality: HIGH
     trackStuckThresholdMs: 10000
     useSeekGhosting: true
     playerUpdateInterval: 5
@@ -91,6 +91,14 @@ plugins:
       searchLimit: 10
       mixPlaylistLoadLimit: 25
       playlistLoadLimit: 100
+      customPlaybackArgs:
+        - "-q"
+        - "--no-warnings"
+        - "-f"
+        - "bestaudio"
+        - "--extractor-args"
+        - "youtube:player_client=android_vr"
+        - "-J"
 
 metrics:
   prometheus:

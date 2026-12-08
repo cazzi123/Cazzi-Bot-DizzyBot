@@ -70,11 +70,15 @@ def config() -> AppConfig:
     )
 
 
-def test_discord_bot_is_slash_only_without_privileged_intent() -> None:
+def test_discord_bot_text_intent_is_explicitly_opt_in() -> None:
     bot = DefaultDiscordBot()
     assert bot.intents.message_content is False
+    assert bot.intents.guild_messages is False
     assert bot.help_command is None
     assert list(bot.walk_commands()) == []
+    text_enabled_bot = DefaultDiscordBot(message_content_enabled=True)
+    assert text_enabled_bot.intents.message_content is True
+    assert text_enabled_bot.intents.guild_messages is True
 
 
 async def test_runtime_starts_syncs_and_closes(monkeypatch: pytest.MonkeyPatch) -> None:

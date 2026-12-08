@@ -1,13 +1,14 @@
 bot:
-  default_volume: 75
+  default_volume: 100
   idle_timeout_seconds: 300
   stay_connected: false
-  default_search_source: youtube
+  default_search_source: soundcloud
+  enable_text_commands: false
   playlist_track_limit: 500
   queue_track_limit: 500
   radio_station_limit: 50
   allow_private_radio_streams: false
-  repost_player_controls: true
+  repost_player_controls: false
   command_sync_guild_id: null
 
 lavalink:

@@ -20,10 +20,10 @@ implementations.
 - Bandcamp tracks and albums
 - Persistent per-server internet radio stations, with no stations imposed by default
 - Live radio metadata in the playback panel when a station publishes it
-- Slash commands only; no message-content intent
+- Slash commands and optional Arabic text commands (Message Content Intent is opt-in)
 - Independent queues and playback in multiple Discord servers
 - Pause, resume, seek, volume, queue editing, shuffle, and track/queue repeat
-- An automatically updated Now Playing panel with Previous, Play/Pause, Skip, Stop, and Shuffle buttons
+- A single automatically updated Arabic Now Playing panel with playback, queue, voice, and volume buttons
 - SQLite-backed per-server settings with automatic migrations
 - Configurable same-channel permissions plus administrator/DJ-role overrides
 - Configurable idle and empty-channel disconnects, with DJ-controlled 24/7 mode
@@ -79,7 +79,9 @@ Prerequisites:
 - Optional LavaSrc-compatible TIDAL token for TIDAL links and searches
 
 1. In the [Discord Developer Portal](https://discord.com/developers/applications), create an
-   application and bot. You do not need to enable Message Content Intent.
+   application and bot. Slash commands work without Message Content Intent. To use the Arabic text
+   shortcuts, enable that privileged intent in the bot's **Bot** settings and then set
+   `ENABLE_TEXT_COMMANDS=true` in `.env` (or `DIZZYBOT__BOT__ENABLE_TEXT_COMMANDS=true` on Vercel).
 2. Generate an invite under **OAuth2 > URL Generator** with the `bot` and
    `applications.commands` scopes. Grant `View Channels`, `Send Messages`, `Embed Links`,
    `Connect`, `Speak`, and `Use Slash Commands`.
@@ -117,7 +119,33 @@ Discord; DizzyBot does not save or cache media files.
 
 YouTube changes its playback interface frequently. DizzyBot therefore pins yt-dlp so image builds are
 reproducible, while subsequent DizzyBot releases can update the extractor independently of Lavalink.
-Occasional videos may still be unavailable because of regional, age, account, or rights restrictions.
+The bundled yt-dlp uses the Android VR player client, which currently avoids some token-related
+playback failures. YouTube may still reject traffic from a cloud host or block individual videos;
+no extractor can guarantee every video when YouTube applies those restrictions.
+
+## Arabic commands and player controls
+
+The plain-text commands are optional and disabled by default so a deployment continues to work when
+the privileged Discord intent has not been enabled. After enabling **Message Content Intent** in the
+Developer Portal, turn on `ENABLE_TEXT_COMMANDS` (Compose) or
+`DIZZYBOT__BOT__ENABLE_TEXT_COMMANDS=true` (Vercel), then restart the bot.
+
+| Message | Action |
+| --- | --- |
+| `شغل <اسم أو رابط>` | Search the configured default source (SoundCloud by default) or play a supported URL. YouTube URLs are detected automatically. |
+| `شغل يوتيوب <اسم>` | Search YouTube explicitly. |
+| `تخطي` | Skip the current track. |
+| `قائمة` | Show the current track and the next tracks. |
+| `اوكف` / `كمل` | Pause / resume playback. |
+| `توقف` | Stop playback and clear the queue (`مسح` remains an alias). |
+| `اطلع` | Leave the voice channel. |
+| `صوت 80` | Set the current playback volume to 80%. Values from 0 to 100 are accepted. |
+| `اوامر` | Show the shortcut list. |
+
+The Now Playing panel is kept in one message. Its buttons provide previous, pause/resume, skip,
+stop, shuffle, queue, leave, and volume up/down controls. Default playback volume is 100%; the
+Lavalink Opus encoder uses its maximum quality setting. Final clarity also depends on the original
+recording and the Discord voice channel bitrate.
 
 ## Music sources
 

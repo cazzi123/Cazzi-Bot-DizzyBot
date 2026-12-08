@@ -97,11 +97,11 @@ class BackendLoadResult:
 @dataclass(frozen=True, slots=True)
 class GuildSettings:
     guild_id: int
-    default_volume: int = 75
+    default_volume: int = 100
     idle_timeout_seconds: int = 300
     stay_connected: bool = False
     dj_role_id: int | None = None
-    default_search_source: Source = Source.YOUTUBE
+    default_search_source: Source = Source.SOUNDCLOUD
 
 
 @dataclass(frozen=True, slots=True)

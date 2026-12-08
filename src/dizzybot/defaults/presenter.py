@@ -25,6 +25,16 @@ def format_duration(milliseconds: int | None) -> str:
     return f"{hours}:{minutes:02d}:{seconds:02d}" if hours else f"{minutes}:{seconds:02d}"
 
 
+def format_progress(position_ms: int, duration_ms: int | None, *, width: int = 16) -> str:
+    if duration_ms is None or duration_ms <= 0:
+        return f"{format_duration(position_ms)} / غير معروف"
+    position = max(0, min(position_ms, duration_ms))
+    percent = int(position * 100 / duration_ms)
+    filled = int(position * width / duration_ms)
+    bar = "▰" * filled + "▱" * (width - filled)
+    return f"{format_duration(position)} / {format_duration(duration_ms)} · {percent}%\n{bar}"
+
+
 class PaginationView(discord.ui.View):
     def __init__(
         self,
@@ -218,7 +228,7 @@ class DefaultPresenter(BasePresenter):
 
         safe_title = discord.utils.escape_markdown(track.title)
         safe_author = discord.utils.escape_markdown(track.author)
-        state = "Paused" if snapshot.paused else "Now playing"
+        state = "متوقف مؤقتاً" if snapshot.paused else "يُشغّل الآن"
         embed = self._embed(
             state,
             f"[{safe_title}]({track.uri})\nby **{safe_author}**",
@@ -228,40 +238,47 @@ class DefaultPresenter(BasePresenter):
             embed.set_thumbnail(url=track.artwork_url)
 
         if track.is_stream:
-            playback = "Live stream"
+            playback = "بث مباشر"
         else:
-            playback = (
-                f"{format_duration(snapshot.position_ms)} / {format_duration(track.duration_ms)}"
-            )
-        embed.add_field(name="Playback", value=playback, inline=True)
+            playback = format_progress(snapshot.position_ms, track.duration_ms)
+        embed.add_field(name="التقدم", value=playback, inline=True)
 
         metadata = snapshot.radio_metadata
         if metadata is not None and metadata.now_playing:
             on_air = discord.utils.escape_markdown(
                 discord.utils.escape_mentions(metadata.now_playing)
             )
-            embed.add_field(name="On air", value=on_air, inline=False)
+            embed.add_field(name="يُبث الآن", value=on_air, inline=False)
 
         if snapshot.queue_position is not None and snapshot.queue_total:
-            queue_position = f"{snapshot.queue_position} of {snapshot.queue_total}"
+            queue_position = f"{snapshot.queue_position} من {snapshot.queue_total}"
         else:
-            queue_position = "Not available"
-        embed.add_field(name="Queue position", value=queue_position, inline=True)
+            queue_position = "غير متاح"
+        embed.add_field(name="ترتيبها", value=queue_position, inline=True)
 
         if track.playlist_name:
             safe_playlist = discord.utils.escape_markdown(track.playlist_name)
             playlist = f"**{safe_playlist}**"
             if track.playlist_position is not None and track.playlist_size is not None:
-                playlist += f" — track {track.playlist_position} of {track.playlist_size}"
-            embed.add_field(name="Playlist", value=playlist, inline=False)
+                playlist += f" — المقطع {track.playlist_position} من {track.playlist_size}"
+            embed.add_field(name="القائمة الأصلية", value=playlist, inline=False)
 
         requester = f"<@{track.requested_by}>" if track.requested_by is not None else "Unknown"
-        embed.add_field(name="Requested by", value=requester, inline=True)
+        embed.add_field(name="طلبها", value=requester, inline=True)
+        source_name = {
+            "youtube": "يوتيوب",
+            "soundcloud": "SoundCloud",
+            "spotify": "Spotify",
+            "apple_music": "Apple Music",
+            "tidal": "TIDAL",
+            "bandcamp": "Bandcamp",
+            "radio": "راديو",
+        }.get(track.source.value, track.source.value)
+        repeat_name = {"off": "إيقاف", "track": "المقطع", "queue": "القائمة"}.get(
+            snapshot.repeat_mode.value, snapshot.repeat_mode.value
+        )
         embed.set_footer(
-            text=(
-                f"Source: {track.source.value} • Volume: {snapshot.volume}% • "
-                f"Repeat: {snapshot.repeat_mode.value}"
-            )
+            text=(f"المصدر: {source_name} • الصوت: {snapshot.volume}% • التكرار: {repeat_name}")
         )
         return embed
 
@@ -286,7 +303,7 @@ class DefaultPresenter(BasePresenter):
     def track_description(self, track: Track) -> str:
         safe_title = discord.utils.escape_markdown(track.title)
         safe_author = discord.utils.escape_markdown(track.author)
-        duration = "live" if track.is_stream else format_duration(track.duration_ms)
+        duration = "بث مباشر" if track.is_stream else format_duration(track.duration_ms)
         return f"[{safe_title}]({track.uri}) — {safe_author} (`{duration}`)"
 
     def queue_page(self, snapshot: QueueSnapshot, page: int) -> tuple[str, str]:
@@ -301,9 +318,12 @@ class DefaultPresenter(BasePresenter):
             for offset, track in enumerate(entries)
         ]
         if not lines:
-            lines.append("The queue is empty.")
+            lines.append("القائمة فارغة.")
         if snapshot.current is not None:
-            lines.insert(0, f"**Now playing:** {self.track_description(snapshot.current)}\n")
-        title = f"Queue — page {page}/{pages}"
-        footer = f"\nRepeat: `{snapshot.repeat_mode.value}` · Volume: `{snapshot.volume}%`"
+            lines.insert(0, f"**تعمل الآن:** {self.track_description(snapshot.current)}\n")
+        title = f"قائمة التشغيل — صفحة {page}/{pages}"
+        repeat_name = {"off": "إيقاف", "track": "المقطع", "queue": "القائمة"}.get(
+            snapshot.repeat_mode.value, snapshot.repeat_mode.value
+        )
+        footer = f"\nالتكرار: `{repeat_name}` · الصوت: `{snapshot.volume}%`"  # noqa: RUF001
         return title, "\n".join(lines) + footer

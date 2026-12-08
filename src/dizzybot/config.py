@@ -16,15 +16,16 @@ class BotConfig(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     discord_token: SecretStr
-    default_volume: int = Field(default=75, ge=0, le=100)
+    default_volume: int = Field(default=100, ge=0, le=100)
     idle_timeout_seconds: int = Field(default=300, ge=30, le=86400)
     stay_connected: bool = False
-    default_search_source: Source = Source.YOUTUBE
+    default_search_source: Source = Source.SOUNDCLOUD
+    enable_text_commands: bool = False
     playlist_track_limit: int = Field(default=500, ge=1, le=500)
     queue_track_limit: int = Field(default=500, ge=1, le=500)
     radio_station_limit: int = Field(default=50, ge=1, le=100)
     allow_private_radio_streams: bool = False
-    repost_player_controls: bool = True
+    repost_player_controls: bool = False
     command_sync_guild_id: int | None = None
 
     @field_validator("default_search_source")

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from types import SimpleNamespace
 from typing import Any
+from unittest.mock import AsyncMock
 
 import discord
 import pytest
@@ -318,6 +319,47 @@ async def test_command_error_handler_presents_expected_and_unexpected_errors() -
     assert presenter.responses[-1][2:] == (True, True)
     await cog.cog_app_command_error(interaction, RuntimeError("boom"))
     assert presenter.responses[-1][0] == "Unexpected error"
+
+
+async def test_arabic_text_play_supports_youtube_and_numeric_volume() -> None:
+    cog, audio, manager, _presenter = make_music_cog()
+    status = SimpleNamespace(edit=AsyncMock())
+    channel = SimpleNamespace(id=33, send=AsyncMock(return_value=status))
+    member = SimpleNamespace(
+        id=99,
+        bot=False,
+        voice=SimpleNamespace(channel=SimpleNamespace(id=22)),
+        guild_permissions=SimpleNamespace(administrator=False, manage_guild=False),
+        roles=[],
+    )
+    message = SimpleNamespace(
+        guild=SimpleNamespace(id=1),
+        author=member,
+        channel=channel,
+        content="شغل يوتيوب أغنية للتجربة",
+    )
+    loaded_queries: list[str] = []
+    original_load = audio.load_tracks
+
+    async def record_load(identifier: str) -> BackendLoadResult:
+        loaded_queries.append(identifier)
+        return await original_load(identifier)
+
+    audio.load_tracks = record_load
+    try:
+        await cog.on_message(message)
+        assert loaded_queries == ["ytsearch:أغنية للتجربة"]
+        assert audio.connected == {1: 22}
+        assert "أضيفت" in status.edit.await_args.kwargs["content"]
+
+        message.content = "صوت 80"
+        await cog.on_message(message)
+        player = manager.get(1)
+        assert player is not None
+        assert (await player.snapshot()).volume == 80
+        assert audio.volumes[1] == 80
+    finally:
+        await manager.close()
 
 
 def test_music_commands_do_not_request_message_content_intent() -> None:

@@ -9,7 +9,12 @@ from unittest.mock import AsyncMock
 import discord
 import pytest
 
-from dizzybot.defaults.presenter import DefaultPresenter, PaginationView, format_duration
+from dizzybot.defaults.presenter import (
+    DefaultPresenter,
+    PaginationView,
+    format_duration,
+    format_progress,
+)
 from dizzybot.domain import QueueSnapshot, RadioMetadata, RepeatMode, Source
 from dizzybot.errors import InvalidRequestError
 from tests.fakes import make_track
@@ -57,13 +62,14 @@ def test_duration_and_queue_pages() -> None:
     assert format_duration(None) == "unknown"
     assert format_duration(65_000) == "1:05"
     assert format_duration(3_665_000) == "1:01:05"
+    assert format_progress(65_000, 180_000).startswith("1:05 / 3:00 · 36%\n")
     presenter = DefaultPresenter()
     tracks = tuple(make_track(str(index)) for index in range(12))
     snapshot = QueueSnapshot(tracks[0], tracks[1:], RepeatMode.QUEUE, 75, False)
     title, description = presenter.queue_page(snapshot, 2)
-    assert title == "Queue — page 2/2"
+    assert title == "قائمة التشغيل — صفحة 2/2"
     assert "`11.`" in description
-    assert "Repeat: `queue`" in description
+    assert "التكرار: `القائمة`" in description
     with pytest.raises(InvalidRequestError):
         presenter.queue_page(snapshot, 3)
 
@@ -92,11 +98,11 @@ def test_now_playing_embed_includes_playlist_queue_and_playback_details() -> Non
     embed = presenter.now_playing_embed(snapshot)
 
     fields = {field.name: field.value for field in embed.fields}
-    assert embed.title == "Now playing"
-    assert fields["Playback"] == "1:05 / 3:00"
-    assert fields["Queue position"] == "4 of 10"
-    assert "track 3 of 12" in fields["Playlist"]
-    assert fields["Requested by"] == "<@42>"
+    assert embed.title == "يُشغّل الآن"
+    assert fields["التقدم"].startswith("1:05 / 3:00 · 36%\n")
+    assert fields["ترتيبها"] == "4 من 10"
+    assert "المقطع 3 من 12" in fields["القائمة الأصلية"]
+    assert fields["طلبها"] == "<@42>"
     assert embed.thumbnail.url == "https://example.com/cover.jpg"
 
 
@@ -115,10 +121,10 @@ def test_now_playing_embed_handles_paused_live_stream() -> None:
     )
     embed = presenter.now_playing_embed(snapshot)
     fields = {field.name: field.value for field in embed.fields}
-    assert embed.title == "Paused"
-    assert fields["Playback"] == "Live stream"
-    assert fields["On air"] == "Artist @\u200beveryone - \\*\\*Track\\*\\*"
-    assert fields["Queue position"] == "Not available"
+    assert embed.title == "متوقف مؤقتاً"
+    assert fields["التقدم"] == "بث مباشر"
+    assert fields["يُبث الآن"] == "Artist @\u200beveryone - \\*\\*Track\\*\\*"
+    assert fields["ترتيبها"] == "غير متاح"
 
 
 async def test_presenter_initial_followup_and_notification() -> None:
