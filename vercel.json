@@ -10,7 +10,7 @@
         "export _JAVA_OPTIONS='-Xms64m -Xmx512m'; exec /usr/local/bin/dizzybot-standalone"
       ],
       "instances": {
-        "iad1": 0
+        "bom1": 1
       },
       "resources": {
         "requests": {
