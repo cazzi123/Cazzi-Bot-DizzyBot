@@ -139,15 +139,16 @@ Developer Portal, turn on `ENABLE_TEXT_COMMANDS` (Compose) or
 
 | Message | Action |
 | --- | --- |
-| `شغل <اسم أو رابط>` | Search YouTube by name, or play a supported URL using its detected source. |
+| `شغل <اسم أو رابط>` | Search SoundCloud by default, or play a supported URL using its detected source. |
 | `شغل يوتيوب <اسم>` | Search YouTube explicitly. |
 | `شغل ساوندكلاود <اسم>` | Search SoundCloud explicitly. |
+| `شغل سبوتفاي <اسم>` | Search Spotify explicitly; `شغل Spotify <name>` also works. |
 | `تخطي` | Skip the current track. |
 | `قائمة` | Show the current track and the next tracks. |
 | `اوكف` / `كمل` | Pause / resume playback. |
 | `توقف` | Stop playback and clear the queue (`مسح` remains an alias). |
 | `اطلع` | Leave the voice channel. |
-| `صوت 80` | Set the current playback volume to 80%. Values from 0 to 100 are accepted. |
+| `صوت 20` | Set the current playback volume to exactly 20%. Values from 0 to 100 are accepted. |
 | `اوامر` | Show the shortcut list. |
 
 The Now Playing panel is kept in one message. Its buttons provide previous, pause/resume, skip,
@@ -192,6 +193,10 @@ ID and client secret are present. It is optional: without both credentials, YouT
 remain available and Spotify requests return a configuration error. Current Spotify development-mode
 accounts require the application owner to have Premium and are subject to Spotify's user and quota
 limits.
+
+With the credentials configured, text commands can search Spotify using `شغل سبوتفاي <اسم الأغنية>`.
+Spotify supplies track metadata; audio playback uses the available YouTube or SoundCloud match rather
+than a direct Spotify stream.
 
 For public playlists rejected by Spotify's development-mode API or LavaSrc's generated-playlist
 restriction, the bundled source reads the public web-player metadata and paginates beyond the embed

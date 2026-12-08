@@ -29,7 +29,7 @@ class DefaultTrackResolver(BaseTrackResolver):
     }
     _UNAVAILABLE_MESSAGES: ClassVar[dict[Source, str]] = {
         Source.SPOTIFY: (
-            "Spotify is unavailable. Provide both SPOTIFY_CLIENT_ID and SPOTIFY_CLIENT_SECRET."
+            "بحث Spotify يحتاج SPOTIFY_CLIENT_ID وSPOTIFY_CLIENT_SECRET في إعدادات البوت."
         ),
         Source.TIDAL: "TIDAL is unavailable. Provide TIDAL_TOKEN.",
     }

@@ -276,11 +276,12 @@ class DefaultMusicCommands(ErrorHandlingCog, commands.Cog, BaseMusicCommands):
             interaction,
             "مساعدة Cazzi BOT",
             "**الاختصارات النصية**\n"
-            "`شغل <اسم أو رابط>` — بحث يوتيوب أو تشغيل الرابط · "
-            "`شغل ساوندكلاود <اسم>` — بحث ساوندكلاود\n"
+            "`شغل <اسم أو رابط>` — بحث SoundCloud افتراضياً أو تشغيل الرابط بمصدره · "
+            "`شغل ساوندكلاود <اسم>` — بحث SoundCloud · `شغل سبوتفاي <اسم>` — بحث Spotify · "
+            "`شغل يوتيوب <اسم>` — بحث يوتيوب\n"
             "`تخطي` — التالي · `قائمة` — عرض القائمة · `اوكف` — إيقاف مؤقت · `كمل` — استئناف\n"
             "`توقف` أو `مسح` — إيقاف ومسح القائمة · `اطلع` — مغادرة الروم\n"
-            "`صوت <0-100>` — ضبط الصوت، مثل `صوت 80` · `اوامر` — هذه التعليمات\n\n"
+            "`صوت <0-100>` — ضبط الصوت، مثل `صوت 20` · `اوامر` — هذه التعليمات\n\n"
             "وتقدر تستخدم أوامر Slash مثل `/play` و`/queue` و`/volume` أيضاً.",
             ephemeral=True,
         )
@@ -408,13 +409,15 @@ class DefaultMusicCommands(ErrorHandlingCog, commands.Cog, BaseMusicCommands):
             elif command == "اوامر":
                 await channel.send(
                     "🎵 **أوامر Cazzi BOT**\n"
-                    "`شغل <اسم الأغنية أو الرابط>` — بحث يوتيوب أو تشغيل الرابط تلقائياً\n"
+                    "`شغل <اسم الأغنية أو الرابط>` — بحث SoundCloud افتراضياً "
+                    "أو تشغيل الرابط تلقائياً\n"
                     "`شغل يوتيوب <اسم الأغنية>` — بحث يوتيوب\n"
                     "`شغل ساوندكلاود <اسم الأغنية>` — بحث ساوندكلاود\n"
+                    "`شغل سبوتفاي <اسم الأغنية>` — بحث Spotify\n"
                     "`تخطي` — الأغنية التالية · `قائمة` — الحالية والقادمات\n"
                     "`اوكف` — إيقاف مؤقت · `كمل` — استئناف\n"
                     "`توقف` أو `مسح` — إيقاف ومسح القائمة · `اطلع` — مغادرة الروم\n"
-                    "`صوت <0-100>` — ضبط الصوت، مثل `صوت 80`"
+                    "`صوت <0-100>` — ضبط الصوت، مثل `صوت 20`"
                 )
             elif command == "صوت":
                 await self._text_volume(message, argument)
@@ -439,12 +442,18 @@ class DefaultMusicCommands(ErrorHandlingCog, commands.Cog, BaseMusicCommands):
         requested_source = Source.AUTO
         query = argument
         lowered = argument.casefold()
-        if lowered.startswith("يوتيوب "):
-            requested_source = Source.YOUTUBE
-            query = argument[len("يوتيوب ") :].strip()
-        elif lowered.startswith("ساوندكلاود "):
-            requested_source = Source.SOUNDCLOUD
-            query = argument[len("ساوندكلاود ") :].strip()
+        source_prefixes = (
+            ("يوتيوب ", Source.YOUTUBE),
+            ("ساوندكلاود ", Source.SOUNDCLOUD),
+            ("سبوتفاي ", Source.SPOTIFY),
+            ("سبوتيفاي ", Source.SPOTIFY),
+            ("spotify ", Source.SPOTIFY),
+        )
+        for prefix, source in source_prefixes:
+            if lowered.startswith(prefix):
+                requested_source = source
+                query = argument[len(prefix) :].strip()
+                break
         if not query:
             await message.channel.send("اكتب اسم الأغنية أو رابطها بعد تحديد المصدر.")
             return
@@ -467,7 +476,7 @@ class DefaultMusicCommands(ErrorHandlingCog, commands.Cog, BaseMusicCommands):
                 source=requested_source,
                 requester_id=message.author.id,
                 max_items=self._config.playlist_track_limit,
-                default_source=Source.YOUTUBE,
+                default_source=Source.SOUNDCLOUD,
             )
         )
         added = await player.enqueue(result, message.channel.id)
