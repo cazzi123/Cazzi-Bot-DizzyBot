@@ -1,0 +1,33 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "daemons": {
+    "music-bot": {
+      "root": ".",
+      "entrypoint": "deploy/standalone/Dockerfile",
+      "command": [
+        "/bin/sh",
+        "-c",
+        "export _JAVA_OPTIONS='-Xms64m -Xmx512m'; exec /usr/local/bin/dizzybot-standalone"
+      ],
+      "instances": {
+        "iad1": 0
+      },
+      "resources": {
+        "requests": {
+          "memory": "1Gi"
+        }
+      },
+      "livenessProbe": {
+        "httpGet": {
+          "port": 8080,
+          "path": "/health/ready"
+        },
+        "initialDelaySeconds": 90,
+        "periodSeconds": 30,
+        "timeoutSeconds": 5,
+        "failureThreshold": 3
+      },
+      "terminationGracePeriodSeconds": 60
+    }
+  }
+}
