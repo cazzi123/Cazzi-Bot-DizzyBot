@@ -30,6 +30,8 @@ class DefaultAudioBackend(BaseAudioBackend):
         self._players: dict[int, wavelink.Player] = {}
         self._backend_key_aliases: dict[int, dict[str, str]] = {}
         self._track_exceptions: dict[int, Counter[str]] = {}
+        self._progress_logged: set[int] = set()
+        self._voice_disconnected_logged: set[int] = set()
         self._ready = False
         self._client: Any | None = None
 
@@ -54,9 +56,12 @@ class DefaultAudioBackend(BaseAudioBackend):
             await wavelink.Pool.connect(nodes=[node], client=client)
         except Exception as error:
             raise AudioBackendError("Could not connect to Lavalink.") from error
+        client.add_listener(self._on_track_start, "on_wavelink_track_start")
+        client.add_listener(self._on_player_update, "on_wavelink_player_update")
         client.add_listener(self._on_track_end, "on_wavelink_track_end")
         client.add_listener(self._on_track_exception, "on_wavelink_track_exception")
         client.add_listener(self._on_track_stuck, "on_wavelink_track_stuck")
+        client.add_listener(self._on_websocket_closed, "on_wavelink_websocket_closed")
         client.add_listener(self._on_node_ready, "on_wavelink_node_ready")
         client.add_listener(self._on_node_disconnected, "on_wavelink_node_disconnected")
         client.add_listener(self._on_node_closed, "on_wavelink_node_closed")
@@ -68,6 +73,9 @@ class DefaultAudioBackend(BaseAudioBackend):
             await self.disconnect(guild_id)
         await wavelink.Pool.close()
         self._players.clear()
+        self._track_exceptions.clear()
+        self._progress_logged.clear()
+        self._voice_disconnected_logged.clear()
 
     def is_ready(self) -> bool:
         return self._ready
@@ -137,11 +145,55 @@ class DefaultAudioBackend(BaseAudioBackend):
         except Exception as error:
             raise AudioBackendError("Could not join that voice channel.") from error
         self._players[guild_id] = player
+        self._log_voice_connection(guild_id, channel, player)
+
+    @staticmethod
+    def _log_voice_connection(guild_id: int, channel: Any, player: Any) -> None:
+        guild = getattr(channel, "guild", None)
+        me = getattr(guild, "me", None)
+        voice = getattr(me, "voice", None)
+        perms = (
+            channel.permissions_for(me)
+            if me is not None and hasattr(channel, "permissions_for")
+            else None
+        )
+        voice_state = getattr(player, "_voice_state", None)
+        voice_info = voice_state.get("voice") if isinstance(voice_state, dict) else None
+        endpoint = voice_info.get("endpoint") if isinstance(voice_info, dict) else None
+        self_deaf = getattr(voice, "self_deaf", None)
+        self_mute = getattr(voice, "self_mute", None)
+        server_mute = getattr(voice, "mute", None)
+        suppress = getattr(voice, "suppress", None)
+        can_speak = getattr(perms, "speak", None)
+        LOGGER.info(
+            "Voice session connected in guild %d: channel=%s endpoint=%s "
+            "self_deaf=%s self_mute=%s server_mute=%s suppress=%s can_speak=%s",
+            guild_id,
+            getattr(channel, "id", None),
+            endpoint,
+            self_deaf,
+            self_mute,
+            server_mute,
+            suppress,
+            can_speak,
+        )
+        if can_speak is False or server_mute is True or suppress is True:
+            LOGGER.warning(
+                "Audio output blocked by Discord voice state or permissions in guild %d "
+                "(channel=%s): can_speak=%s server_mute=%s suppress=%s",
+                guild_id,
+                getattr(channel, "id", None),
+                can_speak,
+                server_mute,
+                suppress,
+            )
 
     async def disconnect(self, guild_id: int) -> None:
         player = self._players.pop(guild_id, None)
         self._backend_key_aliases.pop(guild_id, None)
         self._track_exceptions.pop(guild_id, None)
+        self._progress_logged.discard(guild_id)
+        self._voice_disconnected_logged.discard(guild_id)
         if player is not None and player.connected:
             await player.disconnect()
 
@@ -164,7 +216,21 @@ class DefaultAudioBackend(BaseAudioBackend):
         if playable.encoded and track.backend_key:
             aliases = self._backend_key_aliases.setdefault(guild_id, {})
             aliases[playable.encoded] = track.backend_key
-        await self._player(guild_id).play(playable, volume=volume, replace=True)
+        self._progress_logged.discard(guild_id)
+        self._voice_disconnected_logged.discard(guild_id)
+        self._track_exceptions.pop(guild_id, None)
+        player = self._player(guild_id)
+        LOGGER.info(
+            "Requesting playback in guild %d: title=%r source=%s identifier=%s "
+            "volume=%d voice_ping_ms=%s",
+            guild_id,
+            track.title,
+            track.source.value,
+            track.identifier,
+            volume,
+            getattr(player, "ping", None),
+        )
+        await player.play(playable, volume=volume, replace=True)
 
     async def _refresh_soundcloud_track(
         self, track: Track, original: wavelink.Playable
@@ -244,19 +310,80 @@ class DefaultAudioBackend(BaseAudioBackend):
                 backend_key = aliases.pop(backend_key, backend_key)
             await self._handler(guild_id, reason, backend_key)
 
+    async def _on_track_start(self, payload: wavelink.TrackStartEventPayload) -> None:
+        guild_id = self._guild_id(payload)
+        if guild_id is not None:
+            self._progress_logged.discard(guild_id)
+            self._voice_disconnected_logged.discard(guild_id)
+        track = getattr(payload, "track", None)
+        LOGGER.info(
+            "Track started in guild %s: title=%r source=%s identifier=%s duration_ms=%s",
+            guild_id,
+            getattr(track, "title", None),
+            getattr(track, "source", None),
+            getattr(track, "identifier", None),
+            getattr(track, "length", None),
+        )
+
+    async def _on_player_update(self, payload: wavelink.PlayerUpdateEventPayload) -> None:
+        guild_id = self._guild_id(payload)
+        if guild_id is None:
+            return
+        position = getattr(payload, "position", 0)
+        connected = getattr(payload, "connected", None)
+        ping = getattr(payload, "ping", None)
+        if connected is False and guild_id not in self._voice_disconnected_logged:
+            self._voice_disconnected_logged.add(guild_id)
+            LOGGER.warning(
+                "Lavalink voice gateway disconnected in guild %d: position_ms=%s ping_ms=%s",
+                guild_id,
+                position,
+                ping,
+            )
+        if position > 0 and guild_id not in self._progress_logged:
+            self._progress_logged.add(guild_id)
+            LOGGER.info(
+                "Playback advancing in guild %d: position_ms=%s voice_connected=%s "
+                "voice_ping_ms=%s",
+                guild_id,
+                position,
+                connected,
+                ping,
+            )
+
     async def _on_track_end(self, payload: wavelink.TrackEndEventPayload) -> None:
-        reason = self._END_REASONS.get(payload.reason.lower(), PlaybackEndReason.STOPPED)
+        raw_reason = payload.reason
+        reason = self._END_REASONS.get(raw_reason.lower(), PlaybackEndReason.STOPPED)
         guild_id = self._guild_id(payload)
         backend_key = self._backend_key(payload)
-        if guild_id is not None and backend_key is not None:
-            exceptions = self._track_exceptions.get(guild_id)
-            if exceptions and exceptions[backend_key]:
-                exceptions[backend_key] -= 1
-                if not exceptions[backend_key]:
-                    del exceptions[backend_key]
-                if not exceptions:
-                    self._track_exceptions.pop(guild_id, None)
-                reason = PlaybackEndReason.LOAD_FAILED
+        if guild_id is not None:
+            self._progress_logged.discard(guild_id)
+            self._voice_disconnected_logged.discard(guild_id)
+            if backend_key is not None:
+                exceptions = self._track_exceptions.get(guild_id)
+                if exceptions and exceptions[backend_key]:
+                    exceptions[backend_key] -= 1
+                    if not exceptions[backend_key]:
+                        del exceptions[backend_key]
+                    if not exceptions:
+                        self._track_exceptions.pop(guild_id, None)
+                    reason = PlaybackEndReason.LOAD_FAILED
+        track = getattr(payload, "track", None)
+        player = getattr(payload, "player", None)
+        log_method = (
+            LOGGER.warning
+            if reason in {PlaybackEndReason.LOAD_FAILED, PlaybackEndReason.STUCK}
+            else LOGGER.info
+        )
+        log_method(
+            "Track ended in guild %s: title=%r source=%s raw_reason=%s reason=%s position_ms=%s",
+            guild_id,
+            getattr(track, "title", None),
+            getattr(track, "source", None),
+            raw_reason,
+            reason.value,
+            getattr(player, "position", None),
+        )
         await self._dispatch(payload, reason)
 
     async def _on_track_exception(self, payload: wavelink.TrackExceptionEventPayload) -> None:
@@ -289,6 +416,17 @@ class DefaultAudioBackend(BaseAudioBackend):
             getattr(payload, "threshold", None),
         )
         await self._dispatch(payload, PlaybackEndReason.STUCK)
+
+    async def _on_websocket_closed(self, payload: wavelink.WebsocketClosedEventPayload) -> None:
+        code = getattr(payload, "code", None)
+        LOGGER.warning(
+            "Discord voice websocket closed in guild %s: code=%s name=%s by_remote=%s reason=%r",
+            self._guild_id(payload),
+            getattr(code, "value", code),
+            getattr(code, "name", None),
+            getattr(payload, "by_remote", None),
+            getattr(payload, "reason", None),
+        )
 
     async def _on_node_ready(self, payload: Any) -> None:
         # A successfully resumed Lavalink session retains its server-side players.

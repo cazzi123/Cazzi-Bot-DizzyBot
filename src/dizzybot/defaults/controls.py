@@ -181,6 +181,7 @@ class _Panel:
     channel_id: int
     message: Any
     view: PlaybackControlView
+    embed: Any = None
 
 
 class DefaultPlaybackControls(BasePlaybackControls):
@@ -217,6 +218,7 @@ class DefaultPlaybackControls(BasePlaybackControls):
         panel = self._panels.get(guild_id)
         if panel is not None and panel.channel_id == channel_id:
             panel.view.sync(snapshot)
+            panel.embed = embed
             try:
                 await panel.message.edit(embed=embed, view=panel.view)
                 return
@@ -240,7 +242,7 @@ class DefaultPlaybackControls(BasePlaybackControls):
             LOGGER.warning("Could not send playback controls for guild %d", guild_id)
             view.stop()
             return
-        self._panels[guild_id] = _Panel(channel_id, message, view)
+        self._panels[guild_id] = _Panel(channel_id, message, view, embed)
 
     async def repost(
         self,
@@ -271,8 +273,13 @@ class DefaultPlaybackControls(BasePlaybackControls):
             return
         panel.view.disable_all()
         panel.view.stop()
+        edit_kwargs: dict[str, Any] = {"view": panel.view}
+        if isinstance(panel.embed, discord.Embed):
+            panel.embed.title = "توقف التشغيل"
+            panel.embed.colour = discord.Colour.light_grey()
+            edit_kwargs["embed"] = panel.embed
         try:
-            await panel.message.edit(view=panel.view)
+            await panel.message.edit(**edit_kwargs)
         except discord.HTTPException:
             LOGGER.debug("Could not disable playback controls for guild %d", guild_id)
 

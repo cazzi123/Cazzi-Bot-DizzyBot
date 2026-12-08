@@ -8,6 +8,7 @@ import discord
 from dizzybot.defaults.controls import DefaultPlaybackControls, PlaybackControlView
 from dizzybot.defaults.permissions import DefaultPermissionPolicy
 from dizzybot.defaults.player import DefaultGuildPlayer, DefaultPlayerManager
+from dizzybot.defaults.presenter import DefaultPresenter
 from dizzybot.defaults.queue import DefaultQueue
 from dizzybot.domain import GuildSettings, ResolveResult
 from tests.fakes import FakeAudioBackend, FakePresenter, FakeSettingsRepository, make_track
@@ -257,3 +258,40 @@ async def test_player_control_reposting_can_be_disabled() -> None:
 
     assert len(text_channel.messages) == 1
     assert text_channel.messages[0][0].deleted is False
+
+
+async def test_clear_updates_now_playing_embed_and_disables_controls() -> None:
+    text_channel = Channel(33)
+    settings = FakeSettingsRepository()
+    presenter = DefaultPresenter()
+    controls = DefaultPlaybackControls(
+        SimpleNamespace(get_channel=lambda channel_id: text_channel if channel_id == 33 else None),
+        settings,
+        DefaultPermissionPolicy(),
+        presenter,
+    )
+    players = DefaultPlayerManager(
+        FakeAudioBackend(),
+        settings,
+        presenter,
+        controls,
+        player_factory=DefaultGuildPlayer,
+        queue_factory=DefaultQueue,
+        queue_limit=10,
+    )
+    player = await players.get_or_create(1)
+    await player.connect(SimpleNamespace(id=22), 33)
+    await player.enqueue(ResolveResult((make_track("first"),)), 33)
+
+    message, sent = text_channel.messages[0]
+    assert sent["embed"].title == "يُشغّل الآن"
+
+    await player.stop()
+
+    assert message.edits[-1]["embed"].title == "توقف التشغيل"
+    assert message.edits[-1]["embed"].colour == discord.Colour.light_grey()
+    assert all(
+        item.disabled
+        for item in message.edits[-1]["view"].children
+        if isinstance(item, discord.ui.Button)
+    )

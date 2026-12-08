@@ -93,7 +93,10 @@ async def test_audio_start_close_and_listeners(monkeypatch: pytest.MonkeyPatch) 
     monkeypatch.setattr(wavelink.Pool, "close", close)
     await audio.start(client)
     assert audio.is_ready() is True
+    assert "on_wavelink_track_start" in listeners
+    assert "on_wavelink_player_update" in listeners
     assert "on_wavelink_track_end" in listeners
+    assert "on_wavelink_websocket_closed" in listeners
     assert "on_wavelink_node_disconnected" in listeners
     await audio.close()
     assert audio.is_ready() is False
@@ -387,3 +390,93 @@ async def test_audio_preserves_resumed_lavalink_players() -> None:
 
     assert audio.is_ready() is True
     assert player.voice_update_count == 0
+
+
+async def test_audio_logs_voice_diagnostics_without_secrets(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    audio = backend()
+    player = FakeWavelinkPlayer(5)
+    player._voice_state = {  # type: ignore[attr-defined]
+        "voice": {
+            "endpoint": "mumbai123.discord.media:443",
+            "token": "secret-voice-token",
+            "session_id": "secret-session-id",
+        }
+    }
+    voice_state = SimpleNamespace(self_deaf=True, self_mute=False, mute=False, suppress=False)
+    guild = SimpleNamespace(me=SimpleNamespace(voice=voice_state))
+
+    async def connect_ok(**kwargs: Any) -> FakeWavelinkPlayer:
+        del kwargs
+        return player
+
+    channel = SimpleNamespace(
+        id=5,
+        guild=guild,
+        permissions_for=lambda _member: SimpleNamespace(speak=False),
+        connect=connect_ok,
+    )
+    with caplog.at_level("INFO"):
+        await audio.connect(1, channel)
+
+    assert "endpoint=mumbai123.discord.media:443" in caplog.text
+    assert "self_deaf=True self_mute=False" in caplog.text
+    assert "can_speak=False" in caplog.text
+    assert "Audio output blocked by Discord voice state or permissions" in caplog.text
+    assert "secret-voice-token" not in caplog.text
+    assert "secret-session-id" not in caplog.text
+
+
+async def test_audio_logs_playback_stages_and_clears_stale_exceptions(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    audio = backend()
+    audio._ready = True
+    player = FakeWavelinkPlayer(5)
+    player.ping = 42  # type: ignore[attr-defined]
+    audio._players[1] = player  # type: ignore[assignment]
+    events: list[PlaybackEndReason] = []
+
+    async def handler(_guild_id: int, reason: PlaybackEndReason, _key: str | None) -> None:
+        events.append(reason)
+
+    audio.set_event_handler(handler)
+    event_player = SimpleNamespace(guild=SimpleNamespace(id=1), position=0)
+    track = playable("one")
+
+    with caplog.at_level("INFO"):
+        await audio._on_track_start(SimpleNamespace(player=event_player, track=track))
+        await audio._on_player_update(
+            SimpleNamespace(player=event_player, position=2000, connected=True, ping=42)
+        )
+        await audio._on_player_update(
+            SimpleNamespace(player=event_player, position=7000, connected=True, ping=42)
+        )
+        await audio._on_player_update(
+            SimpleNamespace(player=event_player, position=7000, connected=False, ping=-1)
+        )
+        await audio._on_websocket_closed(
+            SimpleNamespace(
+                player=event_player,
+                code=SimpleNamespace(value=4017, name="E2EE_REQUIRED"),
+                by_remote=True,
+                reason="DAVE required",
+            )
+        )
+        # Simulate TrackEnd(loadFailed) arriving before TrackException, then a fresh play().
+        await audio._on_track_end(
+            SimpleNamespace(player=event_player, reason="loadFailed", original=track, track=track)
+        )
+        await audio._on_track_exception(SimpleNamespace(player=event_player, track=track))
+        await audio.play(1, audio._track(track), 80)
+        await audio._on_track_end(
+            SimpleNamespace(player=event_player, reason="finished", original=track, track=track)
+        )
+
+    assert "Track started in guild 1" in caplog.text
+    assert caplog.text.count("Playback advancing in guild 1:") == 1
+    assert "position_ms=2000" in caplog.text
+    assert "Lavalink voice gateway disconnected in guild 1" in caplog.text
+    assert "Discord voice websocket closed in guild 1: code=4017" in caplog.text
+    assert events == [PlaybackEndReason.LOAD_FAILED, PlaybackEndReason.FINISHED]
