@@ -56,8 +56,8 @@ def test_unraid_template_deploys_one_combined_container() -> None:
 
     dockerfile = (ROOT / "deploy" / "standalone" / "Dockerfile").read_text(encoding="utf-8")
     assert "LAVALINK_SERVER_ADDRESS=127.0.0.1" in dockerfile
-    assert "yt-dlp" in dockerfile
-    assert "denoland/deno:bin-2.9.5" in dockerfile
+    assert "yt-dlp" not in dockerfile
+    assert "denoland/deno:" not in dockerfile
     assert "EXPOSE 2333" not in dockerfile
 
     profile = ElementTree.parse(ROOT / "ca_profile.xml").getroot()
@@ -89,14 +89,22 @@ def test_compose_env_exposes_the_same_bot_settings_as_unraid() -> None:
     assert compose_source_names <= env_names
 
 
-def test_lavalink_uses_bundled_ytdlp_for_youtube() -> None:
+def test_lavalink_uses_youtube_source_plugin_without_ytdlp() -> None:
     config = yaml.safe_load(
         (ROOT / "deploy" / "lavalink" / "application.yml").read_text(encoding="utf-8")
     )
     assert config["lavalink"]["server"]["sources"]["youtube"] is False
     assert config["lavalink"]["server"]["sources"]["http"] is True
-    assert config["plugins"]["lavasrc"]["sources"]["ytdlp"] is True
-    assert config["plugins"]["lavasrc"]["ytdlp"]["path"] == "/usr/local/bin/yt-dlp"
+    plugins = config["lavalink"]["plugins"]
+    assert any(
+        plugin["dependency"] == "dev.lavalink.youtube:youtube-plugin:1.18.2"
+        for plugin in plugins
+    )
+    assert config["plugins"]["youtube"]["enabled"] is True
+    assert config["plugins"]["youtube"]["allowSearch"] is True
+    assert config["plugins"]["youtube"]["allowDirectVideoIds"] is True
+    assert config["plugins"]["youtube"]["clients"] == ["WEB", "MWEB", "WEBEMBEDDED"]
+    assert config["plugins"]["lavasrc"]["sources"]["ytdlp"] is False
     assert config["lavalink"]["server"]["sources"]["bandcamp"] is True
     assert config["plugins"]["lavasrc"]["sources"]["applemusic"] is True
     assert "LAVASRC_TIDAL_CONFIGURED" in config["plugins"]["lavasrc"]["sources"]["tidal"]

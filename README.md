@@ -112,16 +112,16 @@ For released images, set `DIZZYBOT_VERSION` in `.env`, then run `docker compose 
 
 ## YouTube setup
 
-YouTube playback uses the yt-dlp source built into LavaSrc. The image bundles pinned yt-dlp and Deno
-executables for both `linux/amd64` and `linux/arm64`, so no Google account, cookies, converter site, or
-extra container is required. yt-dlp resolves the playable stream and Lavalink relays it directly to
-Discord; DizzyBot does not save or cache media files.
+YouTube playback uses the official `youtube-source` Lavalink plugin (version `1.18.2`) instead of
+yt-dlp. It tries the configured Web, mobile Web, and embedded Web clients for search and playback;
+Lavalink relays the audio directly to Discord, and DizzyBot does not save or cache media files. No
+Google account, browser cookies, or additional container is required.
 
-YouTube changes its playback interface frequently. DizzyBot therefore pins yt-dlp so image builds are
-reproducible, while subsequent DizzyBot releases can update the extractor independently of Lavalink.
-The bundled yt-dlp uses the Android VR player client, which currently avoids some token-related
-playback failures. YouTube may still reject traffic from a cloud host or block individual videos;
-no extractor can guarantee every video when YouTube applies those restrictions.
+YouTube can still challenge or block requests from cloud-hosting IP addresses, including Vercel.
+Changing the extractor avoids the current yt-dlp-specific failure path, but cannot guarantee playback
+when YouTube blocks the server's network address or a particular video. If the new source also gets a
+bot-check response, the reliable next step is to host Lavalink on a network YouTube permits or use a
+different provider for that track.
 
 ## Arabic commands and player controls
 
