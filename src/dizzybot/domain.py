@@ -18,6 +18,12 @@ class Source(StrEnum):
     RADIO = "radio"
 
 
+class RandomMusicCategory(StrEnum):
+    IRAQI = "iraqi"
+    ARABIC = "arabic"
+    FOREIGN = "foreign"
+
+
 class RepeatMode(StrEnum):
     OFF = "off"
     TRACK = "track"

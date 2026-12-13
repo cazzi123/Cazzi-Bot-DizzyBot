@@ -21,7 +21,7 @@ from dizzybot.contracts import (
     BaseSettingsRepository,
     BaseTrackResolver,
 )
-from dizzybot.domain import RepeatMode, ResolveRequest, Source
+from dizzybot.domain import RandomMusicCategory, RepeatMode, ResolveRequest, Source
 from dizzybot.errors import DizzyBotError, InvalidRequestError, PlayerStateError
 
 LOGGER = logging.getLogger(__name__)
@@ -209,6 +209,46 @@ class DefaultMusicCommands(ErrorHandlingCog, commands.Cog, BaseMusicCommands):
             detail += f" Skipped **{result.skipped_count}** unavailable, live, or excess tracks."
         await self.presenter.respond(interaction, "Queued next" if next_up else "Queued", detail)
 
+    @app_commands.command(name="autodj", description="Play continuous random SoundCloud music")
+    @app_commands.describe(category="Choose an Iraqi, Arabic, or foreign music mix")
+    @app_commands.choices(
+        category=[
+            app_commands.Choice(name="عراقي", value=RandomMusicCategory.IRAQI.value),
+            app_commands.Choice(name="عربي", value=RandomMusicCategory.ARABIC.value),
+            app_commands.Choice(name="أجنبي", value=RandomMusicCategory.FOREIGN.value),
+        ]
+    )
+    async def autodj(
+        self,
+        interaction: discord.Interaction[Any],
+        category: app_commands.Choice[str],
+    ) -> None:
+        await interaction.response.defer(thinking=True)
+        guild_id = self._guild_id(interaction)
+        channel_id = self._channel_id(interaction)
+        settings = await self._settings.get(guild_id)
+        player = await self._players.get_or_create(guild_id)
+        voice_channel = self._permissions.voice_channel_for(
+            interaction,
+            bot_channel_id=player.channel_id(),
+            settings=settings,
+        )
+        if not player.is_connected():
+            await player.connect(voice_channel, channel_id)
+        selected = RandomMusicCategory(category.value)
+        added = await player.start_random_music(selected, channel_id, interaction.user.id)
+        category_name = {
+            RandomMusicCategory.IRAQI: "عراقي",
+            RandomMusicCategory.ARABIC: "عربي",
+            RandomMusicCategory.FOREIGN: "أجنبي",
+        }[selected]
+        await self.presenter.respond(
+            interaction,
+            "Random SoundCloud radio",
+            f"بدأت الإذاعة العشوائية ({category_name})، وجهزت **{added}** أغانٍ. "
+            "استخدم `توقف` لإنهائها.",
+        )
+
     @app_commands.command(name="join", description="Join your voice channel")
     async def join(self, interaction: discord.Interaction[Any]) -> None:
         guild_id = self._guild_id(interaction)
@@ -279,10 +319,12 @@ class DefaultMusicCommands(ErrorHandlingCog, commands.Cog, BaseMusicCommands):
             "`شغل <اسم أو رابط>` — بحث SoundCloud افتراضياً أو تشغيل الرابط بمصدره · "
             "`شغل ساوندكلاود <اسم>` — بحث SoundCloud · `شغل سبوتفاي <اسم>` — بحث Spotify · "
             "`شغل يوتيوب <اسم>` — بحث يوتيوب\n"
+            "`شغل عشوائي عراقي/عربي/أجنبي` — إذاعة SoundCloud مستمرة بفئة عشوائية\n"
             "`تخطي` — التالي · `قائمة` — عرض القائمة · `اوكف` — إيقاف مؤقت · `كمل` — استئناف\n"
             "`توقف` أو `مسح` — إيقاف ومسح القائمة · `اطلع` — مغادرة الروم\n"
             "`صوت <0-100>` — ضبط الصوت، مثل `صوت 20` · `اوامر` — هذه التعليمات\n\n"
-            "وتقدر تستخدم أوامر Slash مثل `/play` و`/queue` و`/volume` أيضاً.",
+            "وتقدر تستخدم `/autodj` لاختيار الفئة من القائمة، "
+            "وأوامر `/play` و`/queue` و`/volume` أيضاً.",
             ephemeral=True,
         )
 
@@ -414,6 +456,7 @@ class DefaultMusicCommands(ErrorHandlingCog, commands.Cog, BaseMusicCommands):
                     "`شغل يوتيوب <اسم الأغنية>` — بحث يوتيوب\n"
                     "`شغل ساوندكلاود <اسم الأغنية>` — بحث ساوندكلاود\n"
                     "`شغل سبوتفاي <اسم الأغنية>` — بحث Spotify\n"
+                    "`شغل عشوائي عراقي` أو `عربي` أو `أجنبي` — إذاعة عشوائية مستمرة\n"
                     "`تخطي` — الأغنية التالية · `قائمة` — الحالية والقادمات\n"
                     "`اوكف` — إيقاف مؤقت · `كمل` — استئناف\n"
                     "`توقف` أو `مسح` — إيقاف ومسح القائمة · `اطلع` — مغادرة الروم\n"
@@ -454,6 +497,49 @@ class DefaultMusicCommands(ErrorHandlingCog, commands.Cog, BaseMusicCommands):
                 requested_source = source
                 query = argument[len(prefix) :].strip()
                 break
+
+        random_category = self._random_music_category(argument)
+        if random_category is None and lowered in {
+            "عشوائي",
+            "عشوائية",
+            "عشوائيه",
+            "random",
+        }:
+            await message.channel.send(
+                "اختر فئة: `شغل عشوائي عراقي` أو `شغل عشوائي عربي` أو `شغل عشوائي أجنبي`."
+            )
+            return
+        if random_category is not None:
+            status = await message.channel.send("🎲 أبحث عن أغاني عشوائية في SoundCloud...")
+            guild_id = message.guild.id
+            settings = await self._settings.get(guild_id)
+            player = await self._players.get_or_create(guild_id)
+            actor = SimpleNamespace(guild=message.guild, user=message.author)
+            voice_channel = self._permissions.voice_channel_for(
+                actor,
+                bot_channel_id=player.channel_id(),
+                settings=settings,
+            )
+            if not player.is_connected():
+                await player.connect(voice_channel, message.channel.id)
+            added = await player.start_random_music(
+                random_category,
+                message.channel.id,
+                message.author.id,
+            )
+            category_name = {
+                RandomMusicCategory.IRAQI: "عراقي",
+                RandomMusicCategory.ARABIC: "عربي",
+                RandomMusicCategory.FOREIGN: "أجنبي",
+            }[random_category]
+            await status.edit(
+                content=(
+                    f"✅ بدأت إذاعة SoundCloud العشوائية ({category_name})، "
+                    f"وتم تجهيز {added} أغانٍ. أكتب `توقف` لإيقافها."
+                )
+            )
+            return
+
         if not query:
             await message.channel.send("اكتب اسم الأغنية أو رابطها بعد تحديد المصدر.")
             return
@@ -490,6 +576,47 @@ class DefaultMusicCommands(ErrorHandlingCog, commands.Cog, BaseMusicCommands):
         if result.skipped_count:
             response += f"\nتم تجاوز {result.skipped_count} مقاطع غير متاحة."
         await status.edit(content=response)
+
+    @staticmethod
+    def _random_music_category(argument: str) -> RandomMusicCategory | None:
+        words = argument.casefold().split()
+        if not words:
+            return None
+        random_words = {"عشوائي", "عشوائية", "عشوائيه", "random"}
+        category_words = {
+            "عراقي": RandomMusicCategory.IRAQI,
+            "عراقية": RandomMusicCategory.IRAQI,
+            "عراقيه": RandomMusicCategory.IRAQI,
+            "العراقية": RandomMusicCategory.IRAQI,
+            "iraqi": RandomMusicCategory.IRAQI,
+            "عربي": RandomMusicCategory.ARABIC,
+            "عربية": RandomMusicCategory.ARABIC,
+            "عربيه": RandomMusicCategory.ARABIC,
+            "العربية": RandomMusicCategory.ARABIC,
+            "arabic": RandomMusicCategory.ARABIC,
+            "اجنبي": RandomMusicCategory.FOREIGN,
+            "أجنبي": RandomMusicCategory.FOREIGN,
+            "اجنبية": RandomMusicCategory.FOREIGN,
+            "أجنبية": RandomMusicCategory.FOREIGN,
+            "اجنبيه": RandomMusicCategory.FOREIGN,
+            "أجنبيه": RandomMusicCategory.FOREIGN,
+            "foreign": RandomMusicCategory.FOREIGN,
+            "english": RandomMusicCategory.FOREIGN,
+        }
+        removable_words = random_words | {
+            "اغاني",
+            "أغاني",
+            "اغنية",
+            "أغنية",
+            "موسيقى",
+            "songs",
+            "song",
+            "music",
+        }
+        category_request = [word for word in words if word not in removable_words]
+        if len(category_request) == 1:
+            return category_words.get(category_request[0])
+        return None
 
     async def _text_control_player(self, message: discord.Message) -> Any:
         if message.guild is None:

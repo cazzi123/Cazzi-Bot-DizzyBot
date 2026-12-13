@@ -16,6 +16,7 @@ from dizzybot.defaults.commands import (
 from dizzybot.defaults.permissions import DefaultPermissionPolicy
 from dizzybot.defaults.player import DefaultGuildPlayer, DefaultPlayerManager
 from dizzybot.defaults.queue import DefaultQueue
+from dizzybot.defaults.random_music import DefaultRandomMusicLoader
 from dizzybot.defaults.resolver import DefaultTrackResolver
 from dizzybot.domain import BackendLoadResult, GuildSettings, Source
 from dizzybot.errors import InvalidRequestError, PermissionDeniedError
@@ -72,6 +73,7 @@ def make_music_cog() -> tuple[
         player_factory=DefaultGuildPlayer,
         queue_factory=DefaultQueue,
         queue_limit=20,
+        random_music_loader=DefaultRandomMusicLoader(audio),
     )
     cog = DefaultMusicCommands(
         DefaultTrackResolver(
@@ -359,6 +361,15 @@ async def test_arabic_text_play_uses_sources_and_exact_volume() -> None:
         message.content = "شغل سبوتفاي أغنية ثالثة"
         await cog.on_message(message)
         assert loaded_queries[-1] == "spsearch:أغنية ثالثة"
+
+        message.content = "شغل عشوائي"
+        await cog.on_message(message)
+        assert "اختر فئة" in channel.send.await_args.args[0]
+
+        message.content = "شغل عشوائي عراقي"
+        await cog.on_message(message)
+        assert len([query for query in loaded_queries if query.startswith("scsearch:")]) >= 4
+        assert "بدأت إذاعة SoundCloud العشوائية (عراقي)" in status.edit.await_args.kwargs["content"]
 
         message.content = "صوت 20"
         await cog.on_message(message)

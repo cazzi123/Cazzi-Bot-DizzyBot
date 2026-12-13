@@ -17,11 +17,13 @@ from dizzybot.contracts import (
     BaseRadioMetadataProvider,
     BaseSettingsRepository,
 )
+from dizzybot.defaults.random_music import RandomMusicLoader
 from dizzybot.domain import (
     GuildSettings,
     PlaybackEndReason,
     QueueSnapshot,
     RadioMetadata,
+    RandomMusicCategory,
     RepeatMode,
     ResolveResult,
     Source,
@@ -48,6 +50,7 @@ class DefaultGuildPlayer(BaseGuildPlayer):
         *,
         queue_limit: int,
         radio_metadata: BaseRadioMetadataProvider | None = None,
+        random_music_loader: RandomMusicLoader | None = None,
         radio_metadata_poll_interval_seconds: float = 30.0,
         playback_refresh_interval_seconds: float = 15.0,
     ) -> None:
@@ -63,6 +66,10 @@ class DefaultGuildPlayer(BaseGuildPlayer):
         self._settings = settings
         self._queue_limit = queue_limit
         self._radio_metadata_provider = radio_metadata
+        self._random_music_loader = random_music_loader
+        self._random_music_category: RandomMusicCategory | None = None
+        self._random_music_requester_id: int | None = None
+        self._random_music_refill_task: asyncio.Task[None] | None = None
         self._radio_metadata_poll_interval_seconds = radio_metadata_poll_interval_seconds
         self._volume = settings.default_volume
         self._announce_channel_id: int | None = None
@@ -110,12 +117,120 @@ class DefaultGuildPlayer(BaseGuildPlayer):
                 raise QueueLimitError(
                     f"This would exceed the server queue limit of {self._queue_limit} tracks."
                 )
+            self._disable_random_music_locked()
             if result.is_playlist and self._queue.shuffle_enabled:
                 self._queue.shuffle()
             self._announce_channel_id = announce_channel_id
             self._queue.enqueue(result.tracks, next_up=next_up)
             await self._play_next_locked()
             return len(result.tracks)
+
+    async def start_random_music(
+        self,
+        category: RandomMusicCategory,
+        announce_channel_id: int,
+        requester_id: int,
+    ) -> int:
+        if self._random_music_loader is None:
+            raise PlayerStateError("Random SoundCloud playback is not configured.")
+        if not self._backend.is_connected(self.guild_id):
+            raise PlayerStateError("Join a voice channel before starting random music.")
+
+        # Fetch the first batch before replacing an existing session, so a failed
+        # search does not cut off the music that is already playing.
+        tracks = await self._random_music_loader(category, requester_id)
+        tracks = tracks[: self._queue_limit]
+        if not tracks:
+            raise PlayerStateError("SoundCloud returned no playable tracks for that category.")
+        async with self._lock:
+            if not self._backend.is_connected(self.guild_id):
+                raise PlayerStateError("The bot disconnected from voice; try again.")
+            self._disable_random_music_locked()
+            self._announce_channel_id = announce_channel_id
+            if self._queue.current is not None:
+                self._ignore_current_end_locked()
+                await self._backend.stop(self.guild_id)
+            self._queue.stop()
+            self._queue.set_repeat_mode(RepeatMode.OFF)
+            self._random_music_category = category
+            self._random_music_requester_id = requester_id
+            self._queue.enqueue(tracks)
+            await self._play_next_locked()
+            self._schedule_random_music_refill_locked()
+            return len(tracks)
+
+    def _disable_random_music_locked(self) -> None:
+        self._random_music_category = None
+        self._random_music_requester_id = None
+        if self._random_music_refill_task is not None:
+            self._random_music_refill_task.cancel()
+        self._random_music_refill_task = None
+
+    def _schedule_random_music_refill_locked(self) -> None:
+        if (
+            self._random_music_category is None
+            or self._random_music_loader is None
+            or len(self._queue.upcoming()) > 2
+        ):
+            return
+        if self._random_music_refill_task is None or self._random_music_refill_task.done():
+            self._random_music_refill_task = asyncio.create_task(
+                self._refill_random_music(),
+                name=f"dizzybot-random-music-{self.guild_id}",
+            )
+
+    async def _refill_random_music(self) -> None:
+        while True:
+            async with self._lock:
+                category = self._random_music_category
+                requester_id = self._random_music_requester_id
+                if (
+                    category is None
+                    or requester_id is None
+                    or not self._backend.is_connected(self.guild_id)
+                    or len(self._queue.upcoming()) > 2
+                ):
+                    return
+            try:
+                assert self._random_music_loader is not None
+                tracks = await self._random_music_loader(category, requester_id)
+            except asyncio.CancelledError:
+                raise
+            except Exception:
+                LOGGER.exception(
+                    "Could not refill random %s music in guild %d; retrying",
+                    category.value,
+                    self.guild_id,
+                )
+                await asyncio.sleep(15)
+                continue
+
+            async with self._lock:
+                if (
+                    self._random_music_category is not category
+                    or self._random_music_requester_id != requester_id
+                    or not self._backend.is_connected(self.guild_id)
+                ):
+                    return
+                occupied = len(self._queue.upcoming()) + (1 if self._queue.current else 0)
+                available = max(0, self._queue_limit - occupied)
+                if available == 0:
+                    return
+                self._queue.enqueue(tracks[:available])
+                retry_after_failures = False
+                LOGGER.info(
+                    "Added %d random %s SoundCloud tracks in guild %d",
+                    min(len(tracks), available),
+                    category.value,
+                    self.guild_id,
+                )
+                if self._queue.current is None:
+                    await self._play_next_locked()
+                    retry_after_failures = self._queue.current is None
+                if len(self._queue.upcoming()) > 2:
+                    return
+            if retry_after_failures:
+                await asyncio.sleep(15)
 
     async def _play_next_locked(self) -> None:
         starting_track = self._queue.current is None
@@ -260,6 +375,7 @@ class DefaultGuildPlayer(BaseGuildPlayer):
 
     async def leave(self) -> None:
         async with self._lock:
+            self._disable_random_music_locked()
             self._cancel_idle_timer_locked()
             self._cancel_radio_metadata_locked()
             self._cancel_playback_refresh_locked()
@@ -299,6 +415,7 @@ class DefaultGuildPlayer(BaseGuildPlayer):
             self._queue.complete_current(PlaybackEndReason.SKIPPED)
             await self._backend.stop(self.guild_id)
             await self._play_next_locked()
+            self._schedule_random_music_refill_locked()
             return track
 
     async def previous(self) -> Track:
@@ -330,7 +447,10 @@ class DefaultGuildPlayer(BaseGuildPlayer):
 
     async def stop(self) -> None:
         async with self._lock:
-            self._require_current()
+            active_random_music = self._random_music_category is not None
+            self._disable_random_music_locked()
+            if self._queue.current is None and not active_random_music:
+                self._require_current()
             self._cancel_radio_metadata_locked()
             self._cancel_playback_refresh_locked()
             self._ignore_current_end_locked()
@@ -436,6 +556,7 @@ class DefaultGuildPlayer(BaseGuildPlayer):
                     error=True,
                 )
             await self._play_next_locked()
+            self._schedule_random_music_refill_locked()
 
     async def _retry_radio_locked(self, track: Track, reason: PlaybackEndReason) -> bool:
         retry_key = self._track_retry_key(track)
@@ -508,7 +629,8 @@ class DefaultGuildPlayer(BaseGuildPlayer):
 
     def _should_idle_disconnect(self) -> bool:
         return (
-            not self._settings.stay_connected
+            self._random_music_category is None
+            and not self._settings.stay_connected
             and self.is_connected()
             and (self._queue.current is None or not self._has_humans)
         )
@@ -585,6 +707,7 @@ class DefaultPlayerManager(BasePlayerManager):
         queue_factory: QueueFactory,
         queue_limit: int,
         radio_metadata: BaseRadioMetadataProvider | None = None,
+        random_music_loader: RandomMusicLoader | None = None,
     ) -> None:
         self._backend = backend
         self._settings = settings
@@ -594,6 +717,7 @@ class DefaultPlayerManager(BasePlayerManager):
         self._queue_factory = queue_factory
         self._queue_limit = queue_limit
         self._radio_metadata = radio_metadata
+        self._random_music_loader = random_music_loader
         self._players: dict[int, BaseGuildPlayer] = {}
         self._lock = asyncio.Lock()
         backend.set_event_handler(self.handle_track_end)
@@ -606,6 +730,12 @@ class DefaultPlayerManager(BasePlayerManager):
             player = self._players.get(guild_id)
             if player is None:
                 guild_settings = await self._settings.get(guild_id)
+                player_options: dict[str, Any] = {
+                    "queue_limit": self._queue_limit,
+                    "radio_metadata": self._radio_metadata,
+                }
+                if self._random_music_loader is not None:
+                    player_options["random_music_loader"] = self._random_music_loader
                 player = self._player_factory(
                     guild_id,
                     self._backend,
@@ -613,8 +743,7 @@ class DefaultPlayerManager(BasePlayerManager):
                     self._presenter,
                     self._controls,
                     guild_settings,
-                    queue_limit=self._queue_limit,
-                    radio_metadata=self._radio_metadata,
+                    **player_options,
                 )
                 self._players[guild_id] = player
                 self._controls.bind_player(player)

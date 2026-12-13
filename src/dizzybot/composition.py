@@ -42,6 +42,7 @@ from dizzybot.defaults.radio_metadata import (
     DefaultRadioMetadataProvider,
 )
 from dizzybot.defaults.radio_repository import DefaultRadioRepository
+from dizzybot.defaults.random_music import DefaultRandomMusicLoader
 from dizzybot.defaults.resolver import DefaultTrackResolver
 from dizzybot.defaults.runtime import DefaultBotRuntime, DefaultDiscordBot
 from dizzybot.defaults.settings import DefaultSettingsRepository
@@ -108,6 +109,7 @@ def build_services(config: AppConfig) -> ServiceContainer:
             DefaultIcyMetadataProvider(radio_resolver),
         )
     )
+    random_music_loader = DefaultRandomMusicLoader(audio)
     players = DefaultPlayerManager(
         audio,
         settings,
@@ -117,6 +119,7 @@ def build_services(config: AppConfig) -> ServiceContainer:
         queue_factory=DefaultQueue,
         queue_limit=config.bot.queue_track_limit,
         radio_metadata=radio_metadata,
+        random_music_loader=random_music_loader,
     )
     presenter.set_public_response_handler(players.repost_controls)
     music_commands = DefaultMusicCommands(

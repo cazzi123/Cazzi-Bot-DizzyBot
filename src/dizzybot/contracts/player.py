@@ -7,6 +7,7 @@ from dizzybot.domain import (
     GuildSettings,
     PlaybackEndReason,
     QueueSnapshot,
+    RandomMusicCategory,
     RepeatMode,
     ResolveResult,
     Track,
@@ -22,6 +23,14 @@ class BaseGuildPlayer(ABC):
     @abstractmethod
     async def enqueue(
         self, result: ResolveResult, announce_channel_id: int, *, next_up: bool = False
+    ) -> int: ...
+
+    @abstractmethod
+    async def start_random_music(
+        self,
+        category: RandomMusicCategory,
+        announce_channel_id: int,
+        requester_id: int,
     ) -> int: ...
 
     @abstractmethod

@@ -143,6 +143,7 @@ Developer Portal, turn on `ENABLE_TEXT_COMMANDS` (Compose) or
 | `شغل يوتيوب <اسم>` | Search YouTube explicitly. |
 | `شغل ساوندكلاود <اسم>` | Search SoundCloud explicitly. |
 | `شغل سبوتفاي <اسم>` | Search Spotify explicitly; `شغل Spotify <name>` also works. |
+| `شغل عشوائي عراقي` | Start continuous random Iraqi SoundCloud music. `عربي` and `أجنبي` select other categories. |
 | `تخطي` | Skip the current track. |
 | `قائمة` | Show the current track and the next tracks. |
 | `اوكف` / `كمل` | Pause / resume playback. |
@@ -150,6 +151,13 @@ Developer Portal, turn on `ENABLE_TEXT_COMMANDS` (Compose) or
 | `اطلع` | Leave the voice channel. |
 | `صوت 20` | Set the current playback volume to exactly 20%. Values from 0 to 100 are accepted. |
 | `اوامر` | Show the shortcut list. |
+
+Random mode searches SoundCloud for the selected category, shuffles playable results, and fetches a
+new batch before the queue runs out. The bot stays in voice while random mode is active, even when
+listeners leave; `توقف` ends random mode. The mode and voice connection are held in memory. A daemon
+restart or redeploy interrupts voice and requires starting the mode again. Vercel Daemons restart
+failed processes but currently do not provide persistent local storage; a deployment restart cannot
+preserve a Discord voice session.
 
 The Now Playing panel is kept in one message. Its buttons provide previous, pause/resume, skip,
 stop, shuffle, queue, leave, and volume up/down controls. Default playback volume is 100%; the
@@ -268,6 +276,7 @@ reloads its media URL and attempts to reconnect up to three times before continu
 | Command | Behavior |
 | --- | --- |
 | `/play query [source]` | Search or queue a supported track/playlist URL; joins automatically |
+| `/autodj category` | Start continuous random SoundCloud playback: Iraqi, Arabic, or foreign |
 | `/playnext query [source]` | Add a song or playlist to the front of the queue; starts playback if idle |
 | `/join`, `/leave` | Join, or stop/clear/disconnect |
 | `/pause`, `/resume`, `/skip`, `/stop` | Control current playback |

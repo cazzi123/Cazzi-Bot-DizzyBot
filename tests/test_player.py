@@ -12,9 +12,11 @@ from dizzybot.domain import (
     PlaybackEndReason,
     Playlist,
     RadioMetadata,
+    RandomMusicCategory,
     RepeatMode,
     ResolveResult,
     Source,
+    Track,
 )
 from dizzybot.errors import InvalidRequestError, PlayerStateError, QueueLimitError
 from tests.fakes import (
@@ -66,6 +68,59 @@ async def test_player_enqueues_advances_and_isolates_state() -> None:
     snapshot = await player.snapshot()
     assert snapshot.current == second
     assert snapshot.upcoming == ()
+
+
+async def test_random_music_refills_queue_and_stays_connected_without_listeners() -> None:
+    audio = FakeAudioBackend()
+    presenter = FakePresenter()
+    refill_started = asyncio.Event()
+    load_count = 0
+
+    async def load_random(category: RandomMusicCategory, requester_id: int) -> tuple[Track, ...]:
+        nonlocal load_count
+        assert category is RandomMusicCategory.IRAQI
+        assert requester_id == 99
+        load_count += 1
+        if load_count > 1:
+            refill_started.set()
+        return tuple(
+            make_track(f"random-{load_count}-{index}", source=Source.SOUNDCLOUD)
+            for index in range(5)
+        )
+
+    player = DefaultGuildPlayer(
+        1,
+        audio,
+        DefaultQueue(),
+        presenter,
+        FakePlaybackControls(),
+        GuildSettings(guild_id=1, idle_timeout_seconds=0),
+        queue_limit=6,
+        random_music_loader=load_random,
+    )
+    await connect(player)
+    assert await player.start_random_music(RandomMusicCategory.IRAQI, 33, 99) == 5
+    await player.update_human_presence(False)
+    await asyncio.sleep(0.01)
+    assert player.is_connected() is True
+
+    await player.skip()
+    await player.skip()
+    await asyncio.wait_for(refill_started.wait(), timeout=0.5)
+    for _ in range(10):
+        snapshot = await player.snapshot()
+        if len(snapshot.upcoming) == 5:
+            break
+        await asyncio.sleep(0.01)
+    snapshot = await player.snapshot()
+    assert len(snapshot.upcoming) == 5
+    assert snapshot.current is not None
+    assert snapshot.current.source is Source.SOUNDCLOUD
+    assert len(snapshot.upcoming) + 1 <= 6
+
+    await player.stop()
+    await asyncio.sleep(0.01)
+    assert player.is_connected() is False
 
 
 async def test_skip_stop_clear_move_shuffle_repeat_and_leave() -> None:
