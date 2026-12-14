@@ -26,3 +26,10 @@ health:
 
 logging:
   level: INFO
+
+ai:
+  provider: groq
+  model: openai/gpt-oss-20b
+  history_messages: 10
+  max_output_tokens: 220
+  cooldown_seconds: 3

@@ -15,7 +15,8 @@ import discord
 from dizzybot.config import AIConfig
 
 LOGGER = logging.getLogger(__name__)
-RESPONSES_URL = "https://api.openai.com/v1/responses"
+OPENAI_RESPONSES_URL = "https://api.openai.com/v1/responses"
+GROQ_RESPONSES_URL = "https://api.groq.com/openai/v1/responses"
 MAX_MESSAGE_CHARS = 1200
 MAX_ACTIVE_SESSIONS = 500
 PIN_MARKER = "dizzybot:kazo-ai-chat:v1"
@@ -27,6 +28,16 @@ PERSONA_INSTRUCTIONS = (
     "لا تخترع معلومات؛ إذا نقصك شيء اسأل سؤالاً واحداً واضحاً. "
     "اجعل الرد موجزاً وسهل التطبيق، ولا تستخدم أكثر من خطوات قليلة إلا إذا طلب المستخدم ذلك."
 )
+
+
+class AIProviderError(RuntimeError):
+    """A sanitized provider error that is safe to include in operational logs."""
+
+    def __init__(self, provider: str, status: int, code: str | None = None) -> None:
+        super().__init__(f"AI provider request failed with HTTP {status}")
+        self.provider = provider
+        self.status = status
+        self.code = code
 
 
 class DefaultAIChatService:
@@ -126,27 +137,48 @@ class DefaultAIChatService:
         return history
 
     async def _request(self, messages: list[dict[str, str]]) -> str:
-        api_key = self._config.api_key
+        provider = self._config.provider
+        is_groq = provider == "groq"
+        api_key = self._config.groq_api_key if is_groq else self._config.api_key
         if api_key is None:
             raise RuntimeError("AI API key is not configured")
 
         payload = {
-            "model": self._config.model,
+            "model": self._config.model
+            or ("openai/gpt-oss-20b" if is_groq else "gpt-4o-mini"),
             "instructions": PERSONA_INSTRUCTIONS,
             "input": messages,
             "max_output_tokens": self._config.max_output_tokens,
-            "store": False,
         }
+        if not is_groq:
+            payload["store"] = False
+        endpoint = GROQ_RESPONSES_URL if is_groq else OPENAI_RESPONSES_URL
         timeout = aiohttp.ClientTimeout(total=30)
         headers = {
             "Authorization": f"Bearer {api_key.get_secret_value()}",
             "Content-Type": "application/json",
         }
         async with aiohttp.ClientSession(timeout=timeout, trust_env=False) as session:
-            async with session.post(RESPONSES_URL, json=payload, headers=headers) as response:
+            async with session.post(endpoint, json=payload, headers=headers) as response:
                 if response.status >= 400:
-                    LOGGER.warning("OpenAI Responses API returned HTTP %d", response.status)
-                    raise RuntimeError("AI provider request failed")
+                    error_code: str | None = None
+                    try:
+                        error_payload: Any = await response.json(content_type=None)
+                    except (aiohttp.ClientError, TypeError, ValueError):
+                        error_payload = None
+                    if isinstance(error_payload, dict):
+                        error = error_payload.get("error")
+                        if isinstance(error, dict):
+                            code = error.get("code")
+                            if isinstance(code, str):
+                                error_code = code[:80]
+                    LOGGER.warning(
+                        "%s Responses API returned HTTP %d (code=%s)",
+                        provider,
+                        response.status,
+                        error_code or "unknown",
+                    )
+                    raise AIProviderError(provider, response.status, error_code)
                 data: dict[str, Any] = await response.json()
 
         output: list[str] = []
@@ -195,6 +227,38 @@ class DefaultAIChatService:
             input_messages = input_messages[-self._config.history_messages :]
             try:
                 reply = await self._request(input_messages)
+            except AIProviderError as exc:
+                LOGGER.warning(
+                    "%s rejected AI request with HTTP %d (code=%s)",
+                    exc.provider,
+                    exc.status,
+                    exc.code or "unknown",
+                )
+                if exc.status == 429:
+                    if exc.provider == "groq":
+                        error_message = (
+                            "وصلنا حد الاستخدام المجاني لخدمة الذكاء مؤقتاً. انتظر تجدد الحد "
+                            "وجرّب مرة ثانية؛ ما تحتاج تضيف بطاقة."
+                        )
+                    else:
+                        error_message = (
+                            "خدمة OpenAI رفضت الطلب بسبب الرصيد أو حد الاستخدام. راجع إعدادات API "
+                            "والفوترة ثم جرّب مرة ثانية."
+                        )
+                elif exc.status == 401:
+                    variable = "GROQ_API_KEY" if exc.provider == "groq" else "OPENAI_API_KEY"
+                    error_message = f"مفتاح {exc.provider} غير مقبول. راجع متغير {variable} في Vercel."
+                else:
+                    error_message = (
+                        "خدمة الذكاء رفضت الطلب هالمرة. جرّب بعد شوي، وإذا استمر الخلل "
+                        "راجع سجلات Vercel."
+                    )
+                await message.reply(
+                    error_message,
+                    mention_author=False,
+                    allowed_mentions=discord.AllowedMentions.none(),
+                )
+                return True
             except (aiohttp.ClientError, TimeoutError, RuntimeError):
                 LOGGER.exception("AI chat request failed for guild %d", message.guild.id)
                 await message.reply(

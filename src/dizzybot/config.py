@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import os
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 import yaml
 from pydantic import BaseModel, ConfigDict, Field, SecretStr, ValidationError, field_validator
@@ -94,15 +94,18 @@ class TidalConfig(BaseModel):
 class AIConfig(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
+    provider: Literal["openai", "groq"] = "openai"
     api_key: SecretStr | None = None
-    model: str = "gpt-4o-mini"
+    groq_api_key: SecretStr | None = None
+    model: str | None = None
     history_messages: int = Field(default=10, ge=2, le=20)
     max_output_tokens: int = Field(default=220, ge=40, le=1000)
     cooldown_seconds: float = Field(default=3.0, ge=0, le=60)
 
     @property
     def configured(self) -> bool:
-        return bool(self.api_key is not None and self.api_key.get_secret_value().strip())
+        key = self.groq_api_key if self.provider == "groq" else self.api_key
+        return bool(key is not None and key.get_secret_value().strip())
 
 
 class AppConfig(BaseModel):
@@ -125,6 +128,7 @@ _DIRECT_SECRETS = {
     "SPOTIFY_CLIENT_SECRET": ("spotify", "client_secret"),
     "TIDAL_TOKEN": ("tidal", "token"),
     "OPENAI_API_KEY": ("ai", "api_key"),
+    "GROQ_API_KEY": ("ai", "groq_api_key"),
 }
 
 

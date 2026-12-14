@@ -155,22 +155,25 @@ Developer Portal, turn on `ENABLE_TEXT_COMMANDS` (Compose) or
 
 ## AI chat (Kazo)
 
-The optional AI chat replies only in the channel selected by a server administrator. Create an
-OpenAI API key, store it as the secret environment variable `OPENAI_API_KEY` on the host, and restart
-the bot. In the Discord text channel you want to use, a server administrator with **Manage Server**
-permission sends `كزو تثبيت`. The bot pins a small setup card in that channel; `كزو فك التثبيت`
-removes it. The pinned card keeps the selection in Discord itself across bot restarts and redeploys.
-After setup, members can write `كزو <question>` or mention the bot. Other channels do not
-receive AI replies. Discord's **Message Content Intent** must be enabled in the Developer Portal. The
-bot automatically enables the intent in code when its AI key is configured. Allow the bot to view the
-channel, read its message history, send messages, and manage messages so it can pin the setup card.
+The optional AI chat replies only in the channel selected by a server administrator. For a no-cost
+API option, create a Groq API key and store it as the secret environment variable `GROQ_API_KEY` on
+the host; set `DIZZYBOT__AI__PROVIDER=groq`. Groq account registration requires the account holder
+to be 18 or older, so a parent or guardian must create and manage that account for a younger user.
+The free tier has usage limits and can temporarily return HTTP 429 after those limits are reached.
+In the Discord text channel you want to use, a server administrator with **Manage Server** permission
+sends `كزو تثبيت`. The bot pins a small setup card in that channel; `كزو فك التثبيت` removes it. The
+pinned card keeps the selection in Discord itself across bot restarts and redeploys. After setup,
+members can write `كزو <question>` or mention the bot. Other channels do not receive AI replies.
+Discord's **Message Content Intent** must be enabled in the Developer Portal. The bot automatically
+enables the intent in code when its AI key is configured. Allow the bot to view the channel, read its
+message history, send messages, and manage messages so it can pin the setup card.
 
 Kazo keeps at most the last 10 chat messages in memory for each member and this channel (the oldest
-messages fall off automatically). These histories reset when the bot process restarts. A message is
-sent to OpenAI only after the bot is addressed; API usage is billed separately from a ChatGPT
-subscription. Keep the API key private and set a suitable usage limit in the API project. Users under
-18 need a parent or guardian's permission; have them help set up API billing and choose a usage
-limit.
+messages fall off automatically). These histories reset when the bot process restarts. Addressed
+messages and that short history are sent to the selected provider. Groq says inference data is not
+retained by default, though it may temporarily log inputs and outputs for reliability or abuse
+monitoring for up to 30 days. Do not send passwords or private information to the bot. Keep the API
+key private.
 
 Random mode searches SoundCloud for the selected category, shuffles playable results, and fetches a
 new batch before the queue runs out. The bot stays in voice while random mode is active, even when
