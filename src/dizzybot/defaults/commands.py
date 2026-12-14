@@ -21,6 +21,7 @@ from dizzybot.contracts import (
     BaseSettingsRepository,
     BaseTrackResolver,
 )
+from dizzybot.defaults.games import GamesMenuView, games_embed
 from dizzybot.domain import RandomMusicCategory, RepeatMode, ResolveRequest, Source
 from dizzybot.errors import DizzyBotError, InvalidRequestError, PlayerStateError
 
@@ -37,6 +38,8 @@ TEXT_COMMANDS = {
     "توقف",
     "اطلع",
     "اوامر",
+    "لعبة",
+    "العاب",
     "صوت",
 }
 SEARCH_SOURCE_CHOICES = [
@@ -249,6 +252,10 @@ class DefaultMusicCommands(ErrorHandlingCog, commands.Cog, BaseMusicCommands):
             "استخدم `توقف` لإنهائها.",
         )
 
+    @app_commands.command(name="games", description="Open the game menu")
+    async def games(self, interaction: discord.Interaction[Any]) -> None:
+        await interaction.response.send_message(embed=games_embed(), view=GamesMenuView())
+
     @app_commands.command(name="join", description="Join your voice channel")
     async def join(self, interaction: discord.Interaction[Any]) -> None:
         guild_id = self._guild_id(interaction)
@@ -460,8 +467,11 @@ class DefaultMusicCommands(ErrorHandlingCog, commands.Cog, BaseMusicCommands):
                     "`تخطي` — الأغنية التالية · `قائمة` — الحالية والقادمات\n"
                     "`اوكف` — إيقاف مؤقت · `كمل` — استئناف\n"
                     "`توقف` أو `مسح` — إيقاف ومسح القائمة · `اطلع` — مغادرة الروم\n"
-                    "`صوت <0-100>` — ضبط الصوت، مثل `صوت 20`"
+                    "`صوت <0-100>` — ضبط الصوت، مثل `صوت 20`\n"
+                    "`لعبة` — فتح قائمة الألعاب"
                 )
+            elif command in {"لعبة", "العاب"}:
+                await channel.send(embed=games_embed(), view=GamesMenuView())
             elif command == "صوت":
                 await self._text_volume(message, argument)
         except DizzyBotError as error:

@@ -381,6 +381,23 @@ async def test_arabic_text_play_uses_sources_and_exact_volume() -> None:
         await manager.close()
 
 
+async def test_arabic_game_shortcut_sends_interactive_menu() -> None:
+    cog, _audio, manager, _presenter = make_music_cog()
+    channel = SimpleNamespace(id=33, send=AsyncMock())
+    message = SimpleNamespace(
+        guild=SimpleNamespace(id=1),
+        author=SimpleNamespace(bot=False),
+        channel=channel,
+        content="لعبة",
+    )
+    try:
+        await cog.on_message(message)
+        assert "ألعاب Cazzi BOT" in channel.send.await_args.kwargs["embed"].title
+        assert len(channel.send.await_args.kwargs["view"].select_game.options) == 6
+    finally:
+        await manager.close()
+
+
 def test_music_commands_do_not_request_message_content_intent() -> None:
     intents = discord.Intents.none()
     intents.guilds = True

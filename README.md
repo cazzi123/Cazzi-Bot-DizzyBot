@@ -144,6 +144,7 @@ Developer Portal, turn on `ENABLE_TEXT_COMMANDS` (Compose) or
 | `شغل ساوندكلاود <اسم>` | Search SoundCloud explicitly. |
 | `شغل سبوتفاي <اسم>` | Search Spotify explicitly; `شغل Spotify <name>` also works. |
 | `شغل عشوائي عراقي` | Start continuous random Iraqi SoundCloud music. `عربي` and `أجنبي` select other categories. |
+| `لعبة` | Open the interactive games menu. |
 | `تخطي` | Skip the current track. |
 | `قائمة` | Show the current track and the next tracks. |
 | `اوكف` / `كمل` | Pause / resume playback. |
@@ -158,6 +159,10 @@ listeners leave; `توقف` ends random mode. The mode and voice connection are 
 restart or redeploy interrupts voice and requires starting the mode again. Vercel Daemons restart
 failed processes but currently do not provide persistent local storage; a deployment restart cannot
 preserve a Discord voice session.
+
+The `لعبة` shortcut (also `/games`) opens a menu for rock-paper-scissors, number guessing, two-player
+tic-tac-toe, scrambled words, quick trivia, and a reaction-speed challenge. Each game runs through
+Discord buttons and, where needed, a short answer form.
 
 The Now Playing panel is kept in one message. Its buttons provide previous, pause/resume, skip,
 stop, shuffle, queue, leave, and volume up/down controls. Default playback volume is 100%; the
@@ -277,6 +282,7 @@ reloads its media URL and attempts to reconnect up to three times before continu
 | --- | --- |
 | `/play query [source]` | Search or queue a supported track/playlist URL; joins automatically |
 | `/autodj category` | Start continuous random SoundCloud playback: Iraqi, Arabic, or foreign |
+| `/games` | Open the interactive game menu |
 | `/playnext query [source]` | Add a song or playlist to the front of the queue; starts playback if idle |
 | `/join`, `/leave` | Join, or stop/clear/disconnect |
 | `/pause`, `/resume`, `/skip`, `/stop` | Control current playback |
