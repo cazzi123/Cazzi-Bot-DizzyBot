@@ -21,6 +21,7 @@ from dizzybot.contracts import (
     BaseSettingsRepository,
     BaseTrackResolver,
 )
+from dizzybot.defaults.assistant import DefaultAIChatService
 from dizzybot.defaults.games import GamesMenuView, games_embed
 from dizzybot.domain import RandomMusicCategory, RepeatMode, ResolveRequest, Source
 from dizzybot.errors import DizzyBotError, InvalidRequestError, PlayerStateError
@@ -111,6 +112,7 @@ class DefaultMusicCommands(ErrorHandlingCog, commands.Cog, BaseMusicCommands):
         permissions: BasePermissionPolicy,
         presenter: BasePresenter,
         config: BotConfig,
+        assistant: DefaultAIChatService | None = None,
     ) -> None:
         self._resolver = resolver
         self._players = players
@@ -118,6 +120,7 @@ class DefaultMusicCommands(ErrorHandlingCog, commands.Cog, BaseMusicCommands):
         self._permissions = permissions
         self.presenter = presenter
         self._config = config
+        self._assistant = assistant
 
     async def register(self, bot: Any) -> None:
         await bot.add_cog(self)
@@ -430,6 +433,17 @@ class DefaultMusicCommands(ErrorHandlingCog, commands.Cog, BaseMusicCommands):
         content = message.content.strip()
         if not content:
             return
+        normalized = " ".join(content.casefold().split())
+        if normalized in {"كزو تثبيت", "كزو ثبّت", "كزو ثبت"}:
+            await self._set_ai_chat_channel(message)
+            return
+        if normalized in {"كزو فك التثبيت", "كزو الغاء التثبيت", "كزو إلغاء التثبيت"}:
+            await self._clear_ai_chat_channel(message)
+            return
+        if self._assistant is not None:
+            bot_user = message.guild.me
+            if await self._assistant.handle_message(message, bot_user.id):
+                return
         parts = content.split(maxsplit=1)
         command = parts[0].casefold()
         if command not in TEXT_COMMANDS:
@@ -477,6 +491,9 @@ class DefaultMusicCommands(ErrorHandlingCog, commands.Cog, BaseMusicCommands):
                     "`اطلع` — مغادرة الروم الصوتي.\n"
                     "`صوت <0-100>` — ضبط مستوى الصوت.\n"
                     "`لعبة` — قائمة الألعاب الجماعية.\n"
+                    "`كزو تثبيت` — تثبيت دردشة الذكاء الاصطناعي في هذا الروم (للمشرف).\n"
+                    "`كزو فك التثبيت` — إلغاء ربط روم الدردشة (للمشرف).\n"
+                    "`كزو <سؤالك>` أو منشن البوت — محادثة كزو في الروم المثبّت.\n"
                     "`اوامر` — عرض هذه القائمة."
                 )
             elif command in {"لعبة", "العاب"}:
@@ -493,6 +510,97 @@ class DefaultMusicCommands(ErrorHandlingCog, commands.Cog, BaseMusicCommands):
                 await channel.send("⚠️ حدث خطأ أثناء تنفيذ الأمر. حاول مرة أخرى بعد قليل.")
             except discord.HTTPException:
                 LOGGER.warning("Could not send the text-command error response")
+
+    @staticmethod
+    def _can_manage_ai_channel(message: discord.Message) -> bool:
+        return isinstance(message.author, discord.Member) and (
+            message.author.guild_permissions.manage_guild
+            or message.author.guild_permissions.administrator
+        )
+
+    async def _set_ai_chat_channel(self, message: discord.Message) -> None:
+        if not self._can_manage_ai_channel(message):
+            await message.reply(
+                "هذا الإعداد للمشرفين بس. خلّ المسؤول يثبت الروم، مو كلمن يجي يعبث 😏",
+                mention_author=False,
+                allowed_mentions=discord.AllowedMentions.none(),
+            )
+            return
+        if message.guild is None:
+            return
+        if self._assistant is None:
+            await message.reply(
+                "ميزة الدردشة غير مفعلة بعد؛ أضف مفتاح الذكاء الاصطناعي أولاً.",
+                mention_author=False,
+                allowed_mentions=discord.AllowedMentions.none(),
+            )
+            return
+        try:
+            await self._assistant.bind_channel(message)
+        except discord.Forbidden:
+            await message.reply(
+                "ما أقدر أثبت الرسالة. أعطني صلاحية Manage Messages وRead Message History "
+                "بهذا الروم.",
+                mention_author=False,
+                allowed_mentions=discord.AllowedMentions.none(),
+            )
+            return
+        except discord.HTTPException:
+            LOGGER.exception("Could not pin Kazo chat channel in guild %d", message.guild.id)
+            await message.reply(
+                "ما كدرت أثبت الروم هالمرة؛ تأكد من صلاحيات البوت وحاول مرة ثانية.",
+                mention_author=False,
+                allowed_mentions=discord.AllowedMentions.none(),
+            )
+            return
+        await message.reply(
+            "✅ ثبتّ هذا الروم لدردشة كزو. من هسه أجاوب هنا فقط إذا ناديتوني بـ«كزو» أو منشن.",
+            mention_author=False,
+            allowed_mentions=discord.AllowedMentions.none(),
+        )
+
+    async def _clear_ai_chat_channel(self, message: discord.Message) -> None:
+        if not self._can_manage_ai_channel(message):
+            await message.reply(
+                "هذا الإعداد للمشرفين بس. خَلّ المسؤول يفك التثبيت إذا يريد 😏",
+                mention_author=False,
+                allowed_mentions=discord.AllowedMentions.none(),
+            )
+            return
+        if message.guild is None:
+            return
+        if self._assistant is None:
+            return
+        try:
+            removed = await self._assistant.unbind_channel(message.guild)
+        except discord.Forbidden:
+            await message.reply(
+                "ما أقدر أقرأ الرسائل المثبتة. أعطني صلاحية Read Message History في رومات السيرفر.",
+                mention_author=False,
+                allowed_mentions=discord.AllowedMentions.none(),
+            )
+            return
+        except discord.HTTPException:
+            LOGGER.exception("Could not unpin Kazo chat channel in guild %d", message.guild.id)
+            await message.reply(
+                "ما كدرت أفك التثبيت هالمرة؛ جرّب مرة ثانية بعد ما تتأكد من الصلاحيات.",
+                mention_author=False,
+                allowed_mentions=discord.AllowedMentions.none(),
+            )
+            return
+        if not removed:
+            await message.reply(
+                "ماكو روم دردشة مثبت حالياً.",
+                mention_author=False,
+                allowed_mentions=discord.AllowedMentions.none(),
+            )
+            return
+        await message.reply(
+            "تم فك تثبيت روم كزو؛ ما راح أجاوب دردشة الذكاء الاصطناعي بأي روم "
+            "إلى أن تثبّت واحد جديد.",
+            mention_author=False,
+            allowed_mentions=discord.AllowedMentions.none(),
+        )
 
     async def _text_play(self, message: discord.Message, argument: str) -> None:
         if message.guild is None:

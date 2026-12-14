@@ -91,6 +91,20 @@ class TidalConfig(BaseModel):
         return bool(self.token is not None and self.token.get_secret_value().strip())
 
 
+class AIConfig(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    api_key: SecretStr | None = None
+    model: str = "gpt-4o-mini"
+    history_messages: int = Field(default=10, ge=2, le=20)
+    max_output_tokens: int = Field(default=220, ge=40, le=1000)
+    cooldown_seconds: float = Field(default=3.0, ge=0, le=60)
+
+    @property
+    def configured(self) -> bool:
+        return bool(self.api_key is not None and self.api_key.get_secret_value().strip())
+
+
 class AppConfig(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -101,6 +115,7 @@ class AppConfig(BaseModel):
     logging: LoggingConfig = LoggingConfig()
     spotify: SpotifyConfig = SpotifyConfig()
     tidal: TidalConfig = TidalConfig()
+    ai: AIConfig = AIConfig()
 
 
 _DIRECT_SECRETS = {
@@ -109,6 +124,7 @@ _DIRECT_SECRETS = {
     "SPOTIFY_CLIENT_ID": ("spotify", "client_id"),
     "SPOTIFY_CLIENT_SECRET": ("spotify", "client_secret"),
     "TIDAL_TOKEN": ("tidal", "token"),
+    "OPENAI_API_KEY": ("ai", "api_key"),
 }
 
 

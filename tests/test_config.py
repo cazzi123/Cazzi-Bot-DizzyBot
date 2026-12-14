@@ -30,6 +30,7 @@ lavalink:
             "SPOTIFY_CLIENT_ID": "spotify-id",
             "SPOTIFY_CLIENT_SECRET": "spotify-secret",
             "TIDAL_TOKEN": "tidal-token",
+            "OPENAI_API_KEY": "openai-secret",
             "DIZZYBOT__BOT__DEFAULT_VOLUME": "80",
             "DIZZYBOT__BOT__STAY_CONNECTED": "true",
             "DIZZYBOT__BOT__RADIO_STATION_LIMIT": "25",
@@ -48,6 +49,9 @@ lavalink:
     assert config.bot.enable_text_commands is False
     assert config.spotify.configured is True
     assert config.tidal.configured is True
+    assert config.ai.configured is True
+    assert config.ai.api_key is not None
+    assert config.ai.api_key.get_secret_value() == "openai-secret"
 
 
 def test_spotify_requires_both_credentials(tmp_path: Path) -> None:

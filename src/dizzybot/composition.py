@@ -26,6 +26,7 @@ from dizzybot.contracts import (
     BaseSettingsRepository,
     BaseTrackResolver,
 )
+from dizzybot.defaults.assistant import DefaultAIChatService
 from dizzybot.defaults.audio import DefaultAudioBackend
 from dizzybot.defaults.commands import DefaultMusicCommands, DefaultSettingsCommands
 from dizzybot.defaults.controls import DefaultPlaybackControls
@@ -66,10 +67,13 @@ class ServiceContainer:
     settings_commands: BaseSettingsCommands
     radio_commands: BaseRadioCommands
     health: BaseHealthService
+    assistant: DefaultAIChatService
 
 
 def build_services(config: AppConfig) -> ServiceContainer:
-    bot = DefaultDiscordBot(message_content_enabled=config.bot.enable_text_commands)
+    bot = DefaultDiscordBot(
+        message_content_enabled=config.bot.enable_text_commands or config.ai.configured
+    )
     audio = DefaultAudioBackend(config.lavalink)
     settings = DefaultSettingsRepository(
         config.database.url,
@@ -80,6 +84,7 @@ def build_services(config: AppConfig) -> ServiceContainer:
     )
     radios = DefaultRadioRepository(config.database.url)
     presenter = DefaultPresenter()
+    assistant = DefaultAIChatService(config.ai)
     permissions = DefaultPermissionPolicy()
     controls = DefaultPlaybackControls(
         bot,
@@ -123,7 +128,7 @@ def build_services(config: AppConfig) -> ServiceContainer:
     )
     presenter.set_public_response_handler(players.repost_controls)
     music_commands = DefaultMusicCommands(
-        resolver, players, settings, permissions, presenter, config.bot
+        resolver, players, settings, permissions, presenter, config.bot, assistant
     )
     settings_commands = DefaultSettingsCommands(
         settings, players, permissions, presenter, available_sources
@@ -172,4 +177,5 @@ def build_services(config: AppConfig) -> ServiceContainer:
         settings_commands=settings_commands,
         radio_commands=radio_commands,
         health=health,
+        assistant=assistant,
     )
