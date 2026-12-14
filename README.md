@@ -160,9 +160,11 @@ restart or redeploy interrupts voice and requires starting the mode again. Verce
 failed processes but currently do not provide persistent local storage; a deployment restart cannot
 preserve a Discord voice session.
 
-The `لعبة` shortcut (also `/games`) opens a menu for rock-paper-scissors, number guessing, two-player
-tic-tac-toe, scrambled words, quick trivia, and a reaction-speed challenge. Each game runs through
-Discord buttons and, where needed, a short answer form.
+The `لعبة` shortcut (also `/games`) opens a menu for six multiplayer games: rock-paper-scissors
+(2 players), number guessing (2–5), tic-tac-toe (2), scrambled words (2–8), quick trivia (2–8), and
+a reaction-speed challenge (2–8). The host chooses the room size, other server members join with a
+button, and the host can start as soon as two people have joined even if the room is not full. Games
+run through Discord buttons and short answer forms.
 
 The Now Playing panel is kept in one message. Its buttons provide previous, pause/resume, skip,
 stop, shuffle, queue, leave, and volume up/down controls. Default playback volume is 100%; the

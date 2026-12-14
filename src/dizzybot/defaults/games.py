@@ -8,13 +8,22 @@ from typing import Any, ClassVar
 import discord
 
 GAME_OPTIONS = (
-    ("rps", "حجر ورقة مقص", "✊", "العب ضد البوت."),
-    ("number", "تخمين الرقم", "🔢", "خمّن رقماً من 1 إلى 50 خلال 5 محاولات."),
-    ("xo", "XO", "❎", "العب ضد شخص آخر من السيرفر."),
-    ("word", "خمن الكلمة", "🔤", "رتّب الحروف واكتب الكلمة الصحيحة."),
-    ("quiz", "أسئلة سريعة", "🧠", "اختر الإجابة الصحيحة من الخيارات."),
-    ("speed", "تحدي السرعة", "⚡", "انتظر الإشارة الخضراء واضغط بسرعة."),
+    ("rps", "حجر ورقة مقص", "✊", "مواجهة بين لاعبين"),
+    ("number", "تخمين الرقم", "🔢", "سباق تخمين بين 2 إلى 5 لاعبين"),
+    ("xo", "XO", "❎", "مباراة بين لاعبين"),
+    ("word", "خمن الكلمة", "🔤", "سباق كلمات بين 2 إلى 8 لاعبين"),
+    ("quiz", "أسئلة سريعة", "🧠", "تحدي بين 2 إلى 8 لاعبين"),
+    ("speed", "تحدي السرعة", "⚡", "سباق بين 2 إلى 8 لاعبين"),
 )
+GAME_CAPACITIES: dict[str, int] = {
+    "rps": 2,
+    "number": 5,
+    "xo": 2,
+    "word": 8,
+    "quiz": 8,
+    "speed": 8,
+}
+MIN_PLAYERS = 2
 
 
 def games_embed() -> discord.Embed:
@@ -23,7 +32,7 @@ def games_embed() -> discord.Embed:
     )
     return discord.Embed(
         title="🎮 ألعاب Cazzi BOT",
-        description=f"اختار لعبة من القائمة: \n\n{entries}",
+        description=f"اختار لعبة من القائمة:\n\n{entries}",
         color=discord.Color.blurple(),
     )
 
@@ -34,6 +43,14 @@ def _embed(title: str, description: str, *, color: discord.Color | None = None) 
         description=description,
         color=color or discord.Color.blurple(),
     )
+
+
+def _game_name(game_key: str) -> str:
+    return next(name for key, name, _, _ in GAME_OPTIONS if key == game_key)
+
+
+def _lobby_retry(game_key: str, host_id: int, target_players: int) -> Callable[[], GameView]:
+    return lambda: GameLobbyView(game_key, host_id, target_players)
 
 
 class GamesMenuView(discord.ui.View):
@@ -52,28 +69,15 @@ class GamesMenuView(discord.ui.View):
         self.add_item(self.select_game)
 
     async def _select_game(self, interaction: discord.Interaction[Any]) -> None:
-        game = self.select_game.values[0]
-        player_id = interaction.user.id
-        if game == "rps":
-            view: GameView = RockPaperScissorsView(player_id)
-        elif game == "number":
-            view = NumberGuessView(player_id)
-        elif game == "xo":
-            view = TicTacToeLobbyView(player_id)
-        elif game == "word":
-            view = WordGuessView(player_id)
-        elif game == "quiz":
-            view = QuizView()
-        else:
-            view = SpeedChallengeView()
-        await interaction.response.edit_message(embed=view.intro_embed(), view=view)
-        if isinstance(view, SpeedChallengeView):
-            view.start(interaction.message)
+        game_key = self.select_game.values[0]
+        host_id = interaction.user.id
+        lobby = GameLobbyView(game_key, host_id)
+        await interaction.response.edit_message(embed=lobby.intro_embed(), view=lobby)
 
 
 class GameView(discord.ui.View):
     def __init__(self) -> None:
-        super().__init__(timeout=300)
+        super().__init__(timeout=900)
 
     def intro_embed(self) -> discord.Embed:
         raise NotImplementedError
@@ -90,7 +94,7 @@ class GameView(discord.ui.View):
         await interaction.response.edit_message(embed=games_embed(), view=GamesMenuView())
 
 
-class GameDoneView(GameView):
+class GameResultView(GameView):
     def __init__(
         self,
         title: str,
@@ -120,6 +124,127 @@ class GameDoneView(GameView):
             return
         view = self._retry()
         await interaction.response.edit_message(embed=view.intro_embed(), view=view)
+
+
+class GameLobbyView(GameView):
+    def __init__(
+        self,
+        game_key: str,
+        host_id: int,
+        target_players: int | None = None,
+    ) -> None:
+        super().__init__()
+        if game_key not in GAME_CAPACITIES:
+            raise ValueError(f"Unknown game: {game_key}")
+        self.game_key = game_key
+        self.host_id = host_id
+        self.max_players = GAME_CAPACITIES[game_key]
+        self.target_players = min(
+            self.max_players,
+            max(MIN_PLAYERS, target_players or self.max_players),
+        )
+        self.players = [host_id]
+        self.capacity = discord.ui.Select(
+            placeholder="عدد المقاعد",
+            min_values=1,
+            max_values=1,
+            row=1,
+            options=[
+                discord.SelectOption(
+                    label=f"{count} لاعبين",
+                    value=str(count),
+                    default=count == self.target_players,
+                )
+                for count in range(MIN_PLAYERS, self.max_players + 1)
+            ],
+        )
+        self.capacity.callback = self._select_capacity
+        self.add_item(self.capacity)
+        self._sync_buttons()
+
+    def intro_embed(self) -> discord.Embed:
+        roster = "\n".join(f"• <@{player_id}>" for player_id in self.players)
+        return _embed(
+            f"🎮 غرفة {_game_name(self.game_key)}",
+            f"المضيف: <@{self.host_id}>\n"
+            f"اللاعبون: **{len(self.players)}/{self.target_players}**\n"
+            f"المقاعد المتاحة لهذه اللعبة: **2 - {self.max_players}**\n\n"
+            f"{roster}\n\n"
+            "انضم من الزر. المضيف يقدر يبدأ الجولة عند وجود لاعبين اثنين، "
+            "حتى لو ما اكتملت المقاعد.",
+        )
+
+    def _sync_buttons(self) -> None:
+        for item in self.children:
+            if not isinstance(item, discord.ui.Button):
+                continue
+            if item.label and item.label.startswith("انضم"):
+                item.label = f"انضم ({len(self.players)}/{self.target_players})"
+                item.disabled = len(self.players) >= self.target_players
+            elif item.label and item.label.startswith("ابدأ"):
+                item.disabled = len(self.players) < MIN_PLAYERS
+
+    async def _select_capacity(self, interaction: discord.Interaction[Any]) -> None:
+        if interaction.user.id != self.host_id:
+            await interaction.response.send_message("المضيف فقط يغيّر عدد المقاعد.", ephemeral=True)
+            return
+        selected_count = int(self.capacity.values[0])
+        if selected_count < len(self.players):
+            await interaction.response.send_message(
+                "عدد المقاعد ما يصير أقل من عدد المنضمين حالياً.", ephemeral=True
+            )
+            return
+        self.target_players = selected_count
+        for option in self.capacity.options:
+            option.default = option.value == str(selected_count)
+        self._sync_buttons()
+        await interaction.response.edit_message(embed=self.intro_embed(), view=self)
+
+    @discord.ui.button(label="انضم", emoji="✅", style=discord.ButtonStyle.success, row=0)
+    async def join_game(
+        self, interaction: discord.Interaction[Any], _button: discord.ui.Button[Any]
+    ) -> None:
+        player_id = interaction.user.id
+        if player_id in self.players:
+            await interaction.response.send_message("أنت منضم بالفعل.", ephemeral=True)
+            return
+        if len(self.players) >= self.target_players:
+            await interaction.response.send_message("اكتملت مقاعد هذه الغرفة.", ephemeral=True)
+            return
+        self.players.append(player_id)
+        self._sync_buttons()
+        await interaction.response.edit_message(embed=self.intro_embed(), view=self)
+
+    @discord.ui.button(
+        label="ابدأ الجولة (2+)",
+        emoji="▶️",
+        style=discord.ButtonStyle.primary,
+        row=0,
+        disabled=True,
+    )
+    async def start_game(
+        self, interaction: discord.Interaction[Any], _button: discord.ui.Button[Any]
+    ) -> None:
+        if interaction.user.id != self.host_id:
+            await interaction.response.send_message("المضيف فقط يبدأ الجولة.", ephemeral=True)
+            return
+        if len(self.players) < MIN_PLAYERS:
+            await interaction.response.send_message("لازم ينضم لاعب ثاني أولاً.", ephemeral=True)
+            return
+        players = tuple(self.players)
+        if self.game_key == "rps":
+            view: GameView = RockPaperScissorsView(players, self.host_id, self.target_players)
+        elif self.game_key == "number":
+            view = NumberGuessView(players, self.host_id, self.target_players)
+        elif self.game_key == "xo":
+            view = TicTacToeBoardView(players, self.host_id, self.target_players)
+        elif self.game_key == "word":
+            view = WordGuessView(players, self.host_id, self.target_players)
+        elif self.game_key == "quiz":
+            view = QuizView(players, self.host_id, self.target_players)
+        else:
+            view = SpeedChallengeView(players, self.host_id, self.target_players)
+        await interaction.response.edit_message(embed=view.intro_embed(), view=view)
         if isinstance(view, SpeedChallengeView):
             view.start(interaction.message)
 
@@ -127,9 +252,12 @@ class GameDoneView(GameView):
 class RockPaperScissorsView(GameView):
     _CHOICES: ClassVar[dict[str, str]] = {"حجر": "✊", "ورقة": "✋", "مقص": "✌️"}
 
-    def __init__(self, player_id: int) -> None:
+    def __init__(self, players: tuple[int, ...], host_id: int, target_players: int) -> None:
         super().__init__()
-        self._player_id = player_id
+        self.players = players
+        self.host_id = host_id
+        self.target_players = target_players
+        self.choices: dict[int, str] = {}
         for choice, emoji in self._CHOICES.items():
             button = discord.ui.Button(label=choice, emoji=emoji, style=discord.ButtonStyle.primary)
 
@@ -140,43 +268,62 @@ class RockPaperScissorsView(GameView):
             self.add_item(button)
 
     def intro_embed(self) -> discord.Embed:
-        return _embed("✊ حجر ورقة مقص", "اختار حركتك حتى تلعب ضد البوت.")
+        return _embed(
+            "✊ حجر ورقة مقص",
+            f"اختيارات اللاعبين: **{len(self.choices)}/{len(self.players)}**\n"
+            "كل لاعب يختار حركة واحدة. الاختيارات تظهر بعد ما يختار الجميع.",
+        )
 
     async def _choose(self, interaction: discord.Interaction[Any], selected: str) -> None:
-        if interaction.user.id != self._player_id:
-            await interaction.response.send_message("هذه الجولة للاعب الذي بدأها.", ephemeral=True)
+        player_id = interaction.user.id
+        if player_id not in self.players:
+            await interaction.response.send_message("هذه الجولة للمشاركين فقط.", ephemeral=True)
             return
-        bot_choice = random.choice(tuple(self._CHOICES))
-        if selected == bot_choice:
+        if player_id in self.choices:
+            await interaction.response.send_message("سجلت اختيارك بالفعل.", ephemeral=True)
+            return
+        self.choices[player_id] = selected
+        if len(self.choices) < len(self.players):
+            await interaction.response.edit_message(embed=self.intro_embed(), view=self)
+            await interaction.followup.send(
+                "تم تسجيل اختيارك، انتظر اللاعب الثاني.", ephemeral=True
+            )
+            return
+        first, second = self.players
+        first_choice, second_choice = self.choices[first], self.choices[second]
+        if first_choice == second_choice:
             result = "تعادل!"
-        elif (selected, bot_choice) in {
+        elif (first_choice, second_choice) in {
             ("حجر", "مقص"),
             ("ورقة", "حجر"),
             ("مقص", "ورقة"),
         }:
-            result = "فزت! 🎉"
+            result = f"فاز <@{first}>! 🎉"
         else:
-            result = "فاز البوت هذه المرة."
-        description = (
-            f"اختيارك: {self._CHOICES[selected]} **{selected}**\n"
-            f"اختيار البوت: {self._CHOICES[bot_choice]} **{bot_choice}**\n\n{result}"
+            result = f"فاز <@{second}>! 🎉"
+        detail = (
+            f"<@{first}> اختار {self._CHOICES[first_choice]} **{first_choice}**\n"
+            f"<@{second}> اختار {self._CHOICES[second_choice]} **{second_choice}**\n\n{result}"
         )
         await interaction.response.edit_message(
-            embed=_embed("نتيجة حجر ورقة مقص", description, color=discord.Color.green()),
-            view=GameDoneView(
+            embed=_embed("نتيجة حجر ورقة مقص", detail, color=discord.Color.green()),
+            view=GameResultView(
                 "نتيجة حجر ورقة مقص",
-                description,
-                retry=lambda: RockPaperScissorsView(self._player_id),
+                detail,
+                retry=_lobby_retry("rps", self.host_id, self.target_players),
             ),
         )
 
 
 class NumberGuessView(GameView):
-    def __init__(self, player_id: int) -> None:
+    def __init__(self, players: tuple[int, ...], host_id: int, target_players: int) -> None:
         super().__init__()
-        self.player_id = player_id
+        self.players = players
+        self.host_id = host_id
+        self.target_players = target_players
         self.secret = random.randint(1, 50)
-        self.attempts = 0
+        self.attempts = dict.fromkeys(players, 0)
+        self.finished = False
         button = discord.ui.Button(
             label="اكتب تخمينك",
             emoji="🔢",
@@ -187,83 +334,82 @@ class NumberGuessView(GameView):
         self.add_item(button)
 
     def intro_embed(self) -> discord.Embed:
+        attempts = " · ".join(f"<@{player}>: {count}/5" for player, count in self.attempts.items())
         return _embed(
-            "🔢 تخمين الرقم", "اختر **اكتب تخمينك**. عندك 5 محاولات لتخمين رقم من 1 إلى 50."
+            "🔢 تخمين الرقم",
+            f"خمّنوا رقماً من **1 إلى 50**. لكل لاعب 5 محاولات.\n{attempts}",
         )
 
     async def _open_guess(self, interaction: discord.Interaction[Any]) -> None:
-        if interaction.user.id != self.player_id:
-            await interaction.response.send_message("هذه اللعبة للاعب الذي بدأها.", ephemeral=True)
+        player_id = interaction.user.id
+        if player_id not in self.players:
+            await interaction.response.send_message("هذه الجولة للمشاركين فقط.", ephemeral=True)
             return
-        await interaction.response.send_modal(NumberGuessModal(self, interaction.message))
+        if self.finished:
+            await interaction.response.send_message("انتهت الجولة.", ephemeral=True)
+            return
+        if self.attempts[player_id] >= 5:
+            await interaction.response.send_message("استخدمت محاولاتك الخمس.", ephemeral=True)
+            return
+        await interaction.response.send_modal(
+            NumberGuessModal(self, player_id, interaction.message)
+        )
 
 
 class NumberGuessModal(discord.ui.Modal, title="تخمين الرقم"):
     guess = discord.ui.TextInput(label="رقم من 1 إلى 50", min_length=1, max_length=2)
 
-    def __init__(self, game: NumberGuessView, message: Any) -> None:
+    def __init__(self, game: NumberGuessView, player_id: int, message: Any) -> None:
         super().__init__()
         self.game = game
+        self.player_id = player_id
         self.message = message
 
     async def on_submit(self, interaction: discord.Interaction[Any]) -> None:
-        if interaction.user.id != self.game.player_id:
-            await interaction.response.send_message("هذه اللعبة للاعب الذي بدأها.", ephemeral=True)
+        player_id = interaction.user.id
+        if player_id != self.player_id or player_id not in self.game.players:
+            await interaction.response.send_message("هذه الجولة للمشاركين فقط.", ephemeral=True)
+            return
+        if self.game.finished or self.game.attempts[player_id] >= 5:
+            await interaction.response.send_message("انتهت محاولاتك أو الجولة.", ephemeral=True)
             return
         value = str(self.guess.value).strip()
         if not value.isdigit() or not 1 <= int(value) <= 50:
             await interaction.response.send_message("اكتب رقماً من 1 إلى 50.", ephemeral=True)
             return
         guessed = int(value)
-        self.game.attempts += 1
+        self.game.attempts[player_id] += 1
         if guessed == self.game.secret:
-            title = "🎉 صحيح!"
-            detail = f"خمنت الرقم **{self.game.secret}** خلال {self.game.attempts} محاولة."
-            done = True
-        elif self.game.attempts >= 5:
-            title = "انتهت المحاولات"
-            detail = f"الرقم الصحيح كان **{self.game.secret}**."
-            done = True
-        else:
-            title = "مو هذا الرقم"
-            hint = "أعلى" if guessed < self.game.secret else "أقل"
-            detail = f"جرّب رقماً **{hint}** من {guessed}. بقيت **{5 - self.game.attempts}** محاولات."
-            done = False
-        await interaction.response.defer(ephemeral=True)
-        if done:
-            await self.message.edit(
+            self.game.finished = True
+            title = "🎉 فزت بتخمين الرقم!"
+            detail = f"<@{player_id}> عرف الرقم **{self.game.secret}**."
+            await interaction.response.edit_message(
                 embed=_embed(title, detail, color=discord.Color.green()),
-                view=GameDoneView(
+                view=GameResultView(
                     title,
                     detail,
-                    retry=lambda: NumberGuessView(self.game.player_id),
+                    retry=_lobby_retry("number", self.game.host_id, self.game.target_players),
+                ),
+            )
+            return
+        exhausted = all(count >= 5 for count in self.game.attempts.values())
+        hint = "أعلى" if guessed < self.game.secret else "أقل"
+        await interaction.response.defer(ephemeral=True)
+        if exhausted:
+            self.game.finished = True
+            detail = f"انتهت محاولات الجميع. الرقم الصحيح كان **{self.game.secret}**."
+            await self.message.edit(
+                embed=_embed("انتهت الجولة", detail),
+                view=GameResultView(
+                    "انتهت الجولة",
+                    detail,
+                    retry=_lobby_retry("number", self.game.host_id, self.game.target_players),
                 ),
             )
         else:
-            await self.message.edit(embed=_embed(title, detail), view=self.game)
+            await self.message.edit(embed=self.game.intro_embed(), view=self.game)
+            detail = f"تلميحك: جرّب رقماً **{hint}** من {guessed}."
         await interaction.followup.send(detail, ephemeral=True)
-
-
-class TicTacToeLobbyView(GameView):
-    def __init__(self, starter_id: int) -> None:
-        super().__init__()
-        self.starter_id = starter_id
-
-    def intro_embed(self) -> discord.Embed:
-        return _embed(
-            "❎ XO",
-            f"<@{self.starter_id}> يبدأ بـ **X**. لاعب ثاني يضغط الانضمام حتى تبدأ اللعبة.",
-        )
-
-    @discord.ui.button(label="انضم للعبة", emoji="✅", style=discord.ButtonStyle.success, row=0)
-    async def join_game(
-        self, interaction: discord.Interaction[Any], _button: discord.ui.Button[Any]
-    ) -> None:
-        if interaction.user.id == self.starter_id:
-            await interaction.response.send_message("لازم لاعب ثاني ينضم وياك.", ephemeral=True)
-            return
-        view = TicTacToeBoardView(self.starter_id, interaction.user.id)
-        await interaction.response.edit_message(embed=view.intro_embed(), view=view)
 
 
 class TicTacToeBoardView(GameView):
@@ -278,11 +424,13 @@ class TicTacToeBoardView(GameView):
         (2, 4, 6),
     )
 
-    def __init__(self, x_player_id: int, o_player_id: int) -> None:
+    def __init__(self, players: tuple[int, ...], host_id: int, target_players: int) -> None:
         super().__init__()
-        self.x_player_id = x_player_id
-        self.o_player_id = o_player_id
-        self.turn = x_player_id
+        self.players = players[:2]
+        self.host_id = host_id
+        self.target_players = target_players
+        self.x_player_id, self.o_player_id = self.players
+        self.turn = self.x_player_id
         self.board: list[str] = [""] * 9
         self.finished = False
         self._cells: list[discord.ui.Button[Any]] = []
@@ -295,7 +443,7 @@ class TicTacToeBoardView(GameView):
         )
         return _embed(
             "❎ XO",
-            f"X: <@{self.x_player_id}>  ·  O: <@{self.o_player_id}>\n"
+            f"X: <@{self.x_player_id}> · O: <@{self.o_player_id}>\n"
             f"الدور على <@{self.turn}>\n\n{board}",
         )
 
@@ -313,7 +461,7 @@ class TicTacToeBoardView(GameView):
                         discord.ButtonStyle.danger if mark == "O" else discord.ButtonStyle.secondary
                     )
                 ),
-                disabled=bool(mark) or self.finished,
+                disabled=bool(mark),
                 row=index // 3,
             )
 
@@ -341,11 +489,14 @@ class TicTacToeBoardView(GameView):
         if self.finished:
             await interaction.response.send_message("انتهت اللعبة بالفعل.", ephemeral=True)
             return
-        if interaction.user.id not in {self.x_player_id, self.o_player_id}:
-            await interaction.response.send_message("هذه الجولة بين لاعبين محددين.", ephemeral=True)
+        if interaction.user.id not in self.players:
+            await interaction.response.send_message("هذه الجولة للمشاركين فقط.", ephemeral=True)
             return
         if interaction.user.id != self.turn:
             await interaction.response.send_message("انتظر دورك.", ephemeral=True)
+            return
+        if not 0 <= square < 9 or self.board[square]:
+            await interaction.response.send_message("هذا المربع مستخدم.", ephemeral=True)
             return
         mark = "X" if self.turn == self.x_player_id else "O"
         self.board[square] = mark
@@ -364,10 +515,10 @@ class TicTacToeBoardView(GameView):
             detail = f"فاز **{mark}**! مبروك <@{interaction.user.id}> 🎉"
             await interaction.response.edit_message(
                 embed=_embed("انتهت لعبة XO", detail, color=discord.Color.green()),
-                view=GameDoneView(
+                view=GameResultView(
                     "انتهت لعبة XO",
                     detail,
-                    retry=lambda: TicTacToeLobbyView(self.x_player_id),
+                    retry=_lobby_retry("xo", self.host_id, self.target_players),
                 ),
             )
             return
@@ -376,10 +527,10 @@ class TicTacToeBoardView(GameView):
             detail = "تعادل! ماكو فائز بهالجولة."
             await interaction.response.edit_message(
                 embed=_embed("تعادل في XO", detail),
-                view=GameDoneView(
+                view=GameResultView(
                     "تعادل في XO",
                     detail,
-                    retry=lambda: TicTacToeLobbyView(self.x_player_id),
+                    retry=_lobby_retry("xo", self.host_id, self.target_players),
                 ),
             )
             return
@@ -397,11 +548,19 @@ class WordGuessView(GameView):
         ("اغنية", "مقطوعة لها لحن وكلمات"),
     )
 
-    def __init__(self, player_id: int) -> None:
+    def __init__(
+        self,
+        players: tuple[int, ...],
+        host_id: int,
+        target_players: int,
+    ) -> None:
         super().__init__()
-        self.player_id = player_id
+        self.players = players
+        self.host_id = host_id
+        self.target_players = target_players
         self.word, self.hint = random.choice(self._WORDS)
-        self.attempts = 0
+        self.attempts = dict.fromkeys(players, 0)
+        self.finished = False
         letters = list(self.word)
         random.shuffle(letters)
         if "".join(letters) == self.word and len(letters) > 1:
@@ -417,56 +576,71 @@ class WordGuessView(GameView):
         self.add_item(button)
 
     def intro_embed(self) -> discord.Embed:
+        attempts = " · ".join(f"<@{player}>: {count}/3" for player, count in self.attempts.items())
         return _embed(
             "🔤 خمن الكلمة",
-            f"رتّب الحروف: **{self.scrambled}**\nالتلميح: {self.hint}\nعندك 3 محاولات.",  # noqa: RUF001
+            f"رتّب الحروف: **{self.scrambled}**\nالتلميح: {self.hint}\n{attempts}",  # noqa: RUF001
         )
 
     async def _open_answer(self, interaction: discord.Interaction[Any]) -> None:
-        if interaction.user.id != self.player_id:
-            await interaction.response.send_message("هذه اللعبة للاعب الذي بدأها.", ephemeral=True)
+        player_id = interaction.user.id
+        if player_id not in self.players:
+            await interaction.response.send_message("هذه الجولة للمشاركين فقط.", ephemeral=True)
             return
-        await interaction.response.send_modal(WordGuessModal(self, interaction.message))
+        if self.finished or self.attempts[player_id] >= 3:
+            await interaction.response.send_message("انتهت الجولة أو محاولاتك.", ephemeral=True)
+            return
+        await interaction.response.send_modal(WordGuessModal(self, player_id, interaction.message))
 
 
 class WordGuessModal(discord.ui.Modal, title="خمن الكلمة"):
     answer = discord.ui.TextInput(label="اكتب الكلمة مرتبة", min_length=1, max_length=30)
 
-    def __init__(self, game: WordGuessView, message: Any) -> None:
+    def __init__(self, game: WordGuessView, player_id: int, message: Any) -> None:
         super().__init__()
         self.game = game
+        self.player_id = player_id
         self.message = message
 
     async def on_submit(self, interaction: discord.Interaction[Any]) -> None:
-        if interaction.user.id != self.game.player_id:
-            await interaction.response.send_message("هذه اللعبة للاعب الذي بدأها.", ephemeral=True)
+        player_id = interaction.user.id
+        if player_id != self.player_id or player_id not in self.game.players:
+            await interaction.response.send_message("هذه الجولة للمشاركين فقط.", ephemeral=True)
+            return
+        if self.game.finished or self.game.attempts[player_id] >= 3:
+            await interaction.response.send_message("انتهت الجولة أو محاولاتك.", ephemeral=True)
             return
         answer = "".join(str(self.answer.value).casefold().split())
-        self.game.attempts += 1
+        self.game.attempts[player_id] += 1
         if answer == self.game.word.casefold():
-            title = "🎉 إجابة صحيحة!"
-            detail = f"الكلمة هي **{self.game.word}**. أحسنت!"
-            done = True
-        elif self.game.attempts >= 3:
-            title = "انتهت المحاولات"
-            detail = f"الكلمة الصحيحة كانت **{self.game.word}**."
-            done = True
-        else:
-            title = "مو هي الكلمة"
-            detail = f"حاول مرة ثانية. بقيت **{3 - self.game.attempts}** محاولات."
-            done = False
-        await interaction.response.defer(ephemeral=True)
-        if done:
-            await self.message.edit(
+            self.game.finished = True
+            title = "🎉 فزت بتخمين الكلمة!"
+            detail = f"<@{player_id}> عرف الكلمة **{self.game.word}**."
+            await interaction.response.edit_message(
                 embed=_embed(title, detail, color=discord.Color.green()),
-                view=GameDoneView(
+                view=GameResultView(
                     title,
                     detail,
-                    retry=lambda: WordGuessView(self.game.player_id),
+                    retry=_lobby_retry("word", self.game.host_id, self.game.target_players),
+                ),
+            )
+            return
+        exhausted = all(count >= 3 for count in self.game.attempts.values())
+        await interaction.response.defer(ephemeral=True)
+        if exhausted:
+            self.game.finished = True
+            detail = f"انتهت محاولات الجميع. الكلمة كانت **{self.game.word}**."
+            await self.message.edit(
+                embed=_embed("انتهت الجولة", detail),
+                view=GameResultView(
+                    "انتهت الجولة",
+                    detail,
+                    retry=_lobby_retry("word", self.game.host_id, self.game.target_players),
                 ),
             )
         else:
-            await self.message.edit(embed=_embed(title, detail), view=self.game)
+            await self.message.edit(embed=self.game.intro_embed(), view=self.game)
+            detail = f"مو صحيحة. باقي لك **{3 - self.game.attempts[player_id]}** محاولات."
         await interaction.followup.send(detail, ephemeral=True)
 
 
@@ -480,8 +654,17 @@ QUIZ_QUESTIONS: tuple[tuple[str, tuple[str, str, str, str], int], ...] = (
 
 
 class QuizView(GameView):
-    def __init__(self) -> None:
+    def __init__(
+        self,
+        players: tuple[int, ...],
+        host_id: int,
+        target_players: int,
+    ) -> None:
         super().__init__()
+        self.players = players
+        self.host_id = host_id
+        self.target_players = target_players
+        self.finished = False
         self.question, self.options, self.answer_index = random.choice(QUIZ_QUESTIONS)
         for index, option in enumerate(self.options):
             button = discord.ui.Button(
@@ -497,30 +680,38 @@ class QuizView(GameView):
             self.add_item(button)
 
     def intro_embed(self) -> discord.Embed:
-        return _embed("🧠 سؤال سريع", self.question)
+        return _embed("🧠 سؤال سريع", f"{self.question}\nأول لاعب مشارك يجيب إجابة صحيحة يفوز.")
 
     async def _answer(self, interaction: discord.Interaction[Any], choice: int) -> None:
-        correct = choice == self.answer_index
+        if interaction.user.id not in self.players:
+            await interaction.response.send_message("هذه الجولة للمشاركين فقط.", ephemeral=True)
+            return
+        if self.finished:
+            await interaction.response.send_message("انتهت الجولة بالفعل.", ephemeral=True)
+            return
+        if choice != self.answer_index:
+            await interaction.response.send_message("مو صحيح، جرّب خياراً آخر.", ephemeral=True)
+            return
+        self.finished = True
         answer = self.options[self.answer_index]
-        title = "✅ إجابة صحيحة!" if correct else "❌ إجابة غير صحيحة"
-        detail = f"{interaction.user.mention} أجاب.\nالإجابة الصحيحة: **{answer}**"  # noqa: RUF001
+        title = "✅ إجابة صحيحة!"
+        detail = f"فاز <@{interaction.user.id}>! الإجابة: **{answer}**"
         await interaction.response.edit_message(
-            embed=_embed(
+            embed=_embed(title, detail, color=discord.Color.green()),
+            view=GameResultView(
                 title,
                 detail,
-                color=discord.Color.green() if correct else discord.Color.red(),
-            ),
-            view=GameDoneView(
-                title,
-                detail,
-                retry=QuizView,
+                retry=_lobby_retry("quiz", self.host_id, self.target_players),
             ),
         )
 
 
 class SpeedChallengeView(GameView):
-    def __init__(self) -> None:
+    def __init__(self, players: tuple[int, ...], host_id: int, target_players: int) -> None:
         super().__init__()
+        self.players = players
+        self.host_id = host_id
+        self.target_players = target_players
         self.ready = False
         self.ended = False
         self.message: Any = None
@@ -552,23 +743,30 @@ class SpeedChallengeView(GameView):
         await self.message.edit(embed=self.intro_embed(), view=self)
 
     async def _press(self, interaction: discord.Interaction[Any]) -> None:
+        if interaction.user.id not in self.players:
+            await interaction.response.send_message("هذه الجولة للمشاركين فقط.", ephemeral=True)
+            return
         if self.ended:
             await interaction.response.send_message("انتهى التحدي.", ephemeral=True)
             return
         self.ended = True
         if self.ready:
             title = "⚡ فاز في التحدي!"
-            detail = f"أسرع ضغطة كانت لـ {interaction.user.mention}!"
+            detail = f"أسرع ضغطة كانت لـ <@{interaction.user.id}>!"
             color = discord.Color.green()
         else:
             title = "ضغطت بسرعة!"
-            detail = f"{interaction.user.mention} ضغط قبل الإشارة الخضراء. جولة جديدة؟"
+            detail = f"<@{interaction.user.id}> ضغط قبل الإشارة الخضراء."
             color = discord.Color.red()
         if self._countdown_task is not None:
             self._countdown_task.cancel()
         await interaction.response.edit_message(
             embed=_embed(title, detail, color=color),
-            view=GameDoneView(title, detail, retry=SpeedChallengeView),
+            view=GameResultView(
+                title,
+                detail,
+                retry=_lobby_retry("speed", self.host_id, self.target_players),
+            ),
         )
 
     async def on_timeout(self) -> None:

@@ -398,6 +398,25 @@ async def test_arabic_game_shortcut_sends_interactive_menu() -> None:
         await manager.close()
 
 
+async def test_arabic_help_lists_one_short_command_per_line() -> None:
+    cog, _audio, manager, _presenter = make_music_cog()
+    channel = SimpleNamespace(id=33, send=AsyncMock())
+    message = SimpleNamespace(
+        guild=SimpleNamespace(id=1),
+        author=SimpleNamespace(bot=False),
+        channel=channel,
+        content="اوامر",
+    )
+    try:
+        await cog.on_message(message)
+        help_text = channel.send.await_args.args[0]
+        assert help_text.count("\n") >= 13
+        assert "`تخطي` — الانتقال للأغنية التالية." in help_text
+        assert "`لعبة` — قائمة الألعاب الجماعية." in help_text
+    finally:
+        await manager.close()
+
+
 def test_music_commands_do_not_request_message_content_intent() -> None:
     intents = discord.Intents.none()
     intents.guilds = True
